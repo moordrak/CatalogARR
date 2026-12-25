@@ -1,5 +1,5 @@
 """CatalogARR: collects films and series and saves titles.json for the page. It does not talk to Radarr or Sonarr."""
-import concurrent.futures as cf, csv, datetime as dt, gzip, io, json, os, sys, time, urllib.error, urllib.parse, urllib.request
+import concurrent.futures as cf, csv, datetime as dt, gzip, io, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 
 FOLDER = sys.argv[1] if len(sys.argv) > 1 else "."
 OUTPUT, CACHE, LINKS = (os.path.join(FOLDER, i) for i in ("titles.json", "details.json", "links.json"))
@@ -115,20 +115,28 @@ def wikidata(query):
             time.sleep(int(wait) + 1 if wait.isdigit() else 65)
 
 
+def language(name):
+    """Without the regional variant and the word language: American English is English."""
+    name = re.sub(r" languages?$", "", name)
+    return re.sub(r"^.+ (?=(English|French|Spanish|Portuguese|German|Arabic)$)", "", name)
+
+
 def links(items, fresh, known, limit=480):
-    """Addresses on Rotten Tomatoes (rt) and Metacritic (mc) by IMDb id. New titles are asked for again, others only once."""
-    needed, end = [i for i in dict.fromkeys(items) if i not in known or (i in fresh and len(known[i]) < 2)], time.monotonic() + limit
+    """Addresses on Rotten Tomatoes (rt) and Metacritic (mc) and the original languages (lang) by IMDb id. New titles are asked for again, others only once."""
+    needed, end = [i for i in dict.fromkeys(items) if "lang" not in known.get(i, {}) or (i in fresh and not all(known[i].get(k) for k in ("rt", "mc", "lang")))], time.monotonic() + limit
     for n in range(0, len(needed), 400):
         if time.monotonic() > end:
             raise TimeoutError("the rest goes next time")
         part = needed[n:n + 400]
-        for b in wikidata("SELECT ?i ?rt ?mc WHERE { VALUES ?i { %s } ?x wdt:P345 ?i . OPTIONAL { ?x wdt:P1258 ?rt } OPTIONAL { ?x wdt:P1712 ?mc } }" % " ".join('"%s"' % i for i in part)):
+        for b in wikidata("SELECT ?i ?rt ?mc ?lang WHERE { VALUES ?i { %s } ?x wdt:P345 ?i . OPTIONAL { ?x wdt:P1258 ?rt } OPTIONAL { ?x wdt:P1712 ?mc } OPTIONAL { ?x wdt:P364 ?l . ?l rdfs:label ?lang . FILTER(LANG(?lang) = 'en') } }" % " ".join('"%s"' % i for i in part)):
             z = known.setdefault(b["i"]["value"], {})
             for k in ("rt", "mc"):
                 if k in b:  # when there are several, the shortest is the main page of the title
                     z[k] = min(filter(None, (z.get(k), b[k]["value"])), key=lambda v: (len(v), v))
+            if "lang" in b and (name := language(b["lang"]["value"])) not in z.setdefault("lang", []) and name != "no linguistic content":
+                z["lang"].append(name)
         for i in part:
-            known.setdefault(i, {})
+            known.setdefault(i, {}).setdefault("lang", [])
         time.sleep(5)
 
 
@@ -238,7 +246,7 @@ def main():
         log("Wikidata:", e)
     for f in everything:
         f.update(known.get(f["id"], {}))
-    log("links", len({f["id"] for f in everything}), {k: len({f["id"] for f in everything if f.get(k)}) for k in ("rt", "mc")})
+    log("links", len({f["id"] for f in everything}), {k: len({f["id"] for f in everything if f.get(k)}) for k in ("rt", "mc", "lang")})
     save(LINKS, known)
     save(CACHE, saved)
     publish(False)

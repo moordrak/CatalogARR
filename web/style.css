@@ -47,7 +47,7 @@ h1 { font-size: 28px; font-weight: 650; letter-spacing: -.01em; }
 input, select { background: rgba(0, 0, 0, .32); border: 1px solid var(--line); border-radius: 11px; padding: 8px 12px; width: 100%; min-width: 0; font-size: 15px; color: var(--text); height: 40px; }
 option { background: #1a1c26; }
 
-#settings, #programs, #users, #my-account { display: grid; gap: 14px; padding: 20px 22px; max-width: 1060px; }
+#settings, #programs, #jellyfin, #users, #my-account { display: grid; gap: 14px; padding: 20px 22px; max-width: 1060px; }
 #settings > h2 { font-size: 17px; font-weight: 620; padding-top: 16px; border-top: 1px solid var(--line2); }
 .main-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; font-weight: 600; }
 .main-row input { width: 120px; flex: none; }
@@ -140,8 +140,8 @@ body:has(dialog[open]) { overflow: hidden; }
 .film .link-icon img[src^=metacritic], .film .link-icon img[src^=rotten] { height: 17px; }
 .film .links { gap: 5px; }
 
-#programs > h2, #users > h2, #my-account > h2 { font-size: 17px; font-weight: 620; }
-#settings h3, #programs h3, #users h3 { font-size: 15px; font-weight: 650; }
+#programs > h2, #jellyfin > h2, #users > h2, #my-account > h2 { font-size: 17px; font-weight: 620; }
+#settings h3, #programs h3, #jellyfin h3, #users h3 { font-size: 15px; font-weight: 650; }
 #order { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; align-items: start; }
 #order section { padding: 12px; border-radius: 14px; background: var(--glass2); display: grid; gap: 8px; }
 #order ol { list-style: none; padding: 0; display: grid; gap: 6px; }
@@ -149,14 +149,19 @@ body:has(dialog[open]) { overflow: hidden; }
 #order span { overflow-wrap: anywhere; }
 .arrow { width: 38px; height: 36px; padding: 0; font-size: 17px; }
 .btn:disabled, .links button:disabled { opacity: .4; cursor: default; }
-#connections { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 12px; align-items: start; }
+#connections, #servers { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 12px; align-items: start; }
 .program { display: grid; gap: 12px; padding: 14px; border-radius: 14px; background: var(--glass2); min-width: 0; }
 .program label { display: grid; gap: 5px; font-size: 13px; color: var(--muted); min-width: 0; }
 .program .check { display: flex; align-items: center; gap: 9px; font-size: 14px; color: var(--text); }
+#collection-lists { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px 16px; } #collection-lists .check, #jellyfin > .check { display: flex; align-items: center; gap: 9px; font-size: 14px; }
 .check input { width: 18px; height: 18px; flex: none; accent-color: var(--accent); }
 .good { color: var(--good); } .bad { color: var(--bad); }
 .add-spot:empty { display: none; }
 .film .add-spot { flex: 1 0 100%; display: grid; }
+.links .play { display: flex; align-items: center; justify-content: center; gap: 10px; flex: 1 0 100%; padding: 9px 16px; font-weight: 620; border-color: rgba(255, 184, 77, .55); background: rgba(255, 184, 77, .14); }
+.links .play:hover { background: rgba(255, 184, 77, .26); }
+.play img { height: 30px; width: auto; display: block; }
+#play-button { max-width: 460px; }
 .links .to-program { border-color: rgba(255, 184, 77, .5); color: var(--accent); }
 .status { display: grid; place-items: center; padding: 4px 9px; border: 1px solid transparent; border-radius: 9px; font-size: 13px; line-height: 1.4; background: rgba(255, 184, 77, .14); color: var(--accent); }
 .status.have { background: rgba(95, 224, 160, .14); color: var(--good); }

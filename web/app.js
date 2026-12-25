@@ -226,6 +226,76 @@ async function showPrograms() {
   try { const r = await api("programs", { cache: "no-cache" }); if (!r.ok) throw 0; $("connections").replaceChildren(...Object.entries(await r.json()).map(([k, s]) => programForm(k, s))); }
   catch { $("connections").replaceChildren(el("p", { className: "bad", textContent: "The connection could not be checked. Refresh the page." })); }
 }
+/* Jellyfin: the servers, and which lists become collections. */
+const jellyfin = d => send("jellyfin", d);
+function serverForm(s = {}) {
+  const [p1, url] = labeled("Address", { type: "text", inputMode: "url", placeholder: "http://192.0.2.10:8096", value: s.url || "", autocomplete: "off", spellcheck: false });
+  const [p2, key] = labeled("API key", { type: "password", autocomplete: "new-password", placeholder: s.id ? "saved" : "", required: !s.id });
+  const when = s.time && new Date(s.time).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const status = el("p", { className: "small " + (s.error ? "bad" : s.time ? "good" : "muted"), role: "status", textContent: s.error || (s.time ? `${s.count} ${s.count === 1 ? "collection" : "collections"}${s.coming ? `, ${s.coming} announced ${s.coming === 1 ? "title" : "titles"}` : ""}, updated ${when}` : s.id ? "Connected. Collections are being made." : "Not connected") });
+  const btn = el("button", { className: "btn primary", textContent: s.id ? "Save" : "Connect" });
+  const f = el("form", { className: "program", onsubmit: async e => {
+    e.preventDefault(); btn.disabled = true; status.className = "small muted"; status.textContent = "Checking";
+    try { const d = await jellyfin({ action: "connect", id: s.id || "", url: url.value, key: key.value }); f.remove(); showJellyfin(d); toast("Jellyfin is connected"); }
+    catch (x) { btn.disabled = false; status.className = "small bad"; status.textContent = x; }
+  } }, el("h3", { textContent: s.id ? `${s.name} ${s.version}` : "New server" }), p1, p2, status,
+    el("div", { className: "buttons" }, btn, el("button", { type: "button", className: "btn", textContent: s.id ? "Disconnect" : "Cancel", onclick: async () => {
+      if (!s.id) return f.remove();
+      if (confirm(`Disconnect ${s.url}? The collections stay in Jellyfin. To remove them, untick the lists first.`)) try { const d = await jellyfin({ action: "remove", id: s.id }); f.remove(); showJellyfin(d); } catch (x) { toast(x); }
+    } })));
+  f.dataset.id = s.id || ""; f.dataset.state = JSON.stringify(s);
+  return f;
+}
+function showJellyfin(d) {
+  const old = [...$("servers").children], edited = f => f.contains(document.activeElement) || f.querySelector("[type=password]").value;
+  $("servers").replaceChildren(...d.servers.map(s => { const f = old.find(f => f.dataset.id === s.id); return f && (f.dataset.state === JSON.stringify(s) || edited(f)) ? f : serverForm(s); }), ...old.filter(f => !f.dataset.id));
+  $("update-collections").hidden = !d.servers.length; $("update-collections").disabled = d.working; $("update-collections").textContent = d.working ? "Updating" : "Update now";
+  if (!$("play-button").children.length) $("play-button").append(playForm(d.play));
+  if (!$("coming").children.length) comingForm(d.coming);
+  $("covers").checked = d.covers && d.canDraw; $("covers").disabled = !d.canDraw;
+  $("collection-lists").replaceChildren(...d.lists.map(l => el("label", { className: "check" }, el("input", { type: "checkbox", value: l.id, checked: l.on, onchange: async () => {
+    try { showJellyfin(await jellyfin({ action: "lists", off: [...document.querySelectorAll("#collection-lists input:not(:checked)")].map(i => i.value) })); toast("Saved"); } catch (x) { toast(x); fetchJellyfin(); }
+  } }), l.name + (l.kind === "series" ? " (series)" : ""))));
+  clearTimeout(showJellyfin.t);
+  if (d.working && current === "settings") showJellyfin.t = setTimeout(fetchJellyfin, 3000);
+}
+async function fetchJellyfin() {
+  try { const r = await api("jellyfin", { cache: "no-cache" }); if (!r.ok) throw 0; showJellyfin(await r.json()); }
+  catch { $("servers").replaceChildren(el("p", { className: "bad", textContent: "The servers could not be loaded. Refresh the page." })); }
+}
+$("add-server").onclick = () => { const f = serverForm(); $("servers").append(f); f.querySelector("input").focus(); };
+$("covers").onchange = async () => { try { showJellyfin(await jellyfin({ action: "covers", on: $("covers").checked })); toast("Saved"); } catch (x) { toast(x); fetchJellyfin(); } };
+$("update-collections").onclick = async () => { try { showJellyfin(await jellyfin({ action: "update" })); } catch (x) { toast(x); } };
+// a plain link: the server looks for a Jellyfin that responds only when it is clicked
+const playButton = f => !data.play.ids.includes(f.id) ? [] : [el("a", { className: "play", href: "play?id=" + encodeURIComponent(f.id), target: "_blank", rel: "noopener" }, el("img", { src: data.play.logo, alt: "" }), el("span", { textContent: "Play on " + data.play.name }))];
+function playForm(p) {
+  const [p1, name] = labeled("Name on the button", { type: "text", required: false, maxLength: 30, placeholder: "name of the server", value: p.name });
+  const [p2, url] = labeled("Address to open, if not the one above", { type: "text", required: false, inputMode: "url", placeholder: "https://jellyfin.example.com", value: p.url, autocomplete: "off", spellcheck: false });
+  const [p3, logo] = labeled("Logo", { type: "file", required: false, accept: "image/*" });
+  return el("form", { className: "program", onsubmit: async e => {
+    e.preventDefault();
+    try {
+      const d = { action: "play", name: name.value, url: url.value };
+      if (logo.files[0]) d.logo = await smallLogo(logo.files[0]);
+      showJellyfin(await jellyfin(d)); await load(); toast("Saved"); logo.value = "";
+    } catch (x) { toast(x); }
+  } }, p1, p2, p3, el("div", { className: "buttons" }, el("button", { className: "btn primary", textContent: "Save button" })));
+}
+function comingForm(c) {
+  const [p, path] = labeled("Folder, as Jellyfin sees it", { type: "text", required: !c.on, placeholder: "/media/coming", value: c.path, disabled: c.on, autocomplete: "off", spellcheck: false });
+  $("coming").replaceChildren(p, el("div", { className: "buttons" }, el("button", { className: "btn" + (c.on ? "" : " primary"), textContent: c.on ? "Turn off" : "Turn on" })));
+  $("coming").onsubmit = async e => {
+    e.preventDefault();
+    if (c.on && !confirm("Turn off announced titles? Both libraries are removed from Jellyfin.")) return;
+    try { const d = await jellyfin({ action: "coming", on: !c.on, path: path.value }); comingForm(d.coming); showJellyfin(d); toast("Saved"); } catch (x) { toast(x); }
+  };
+}
+async function smallLogo(file) {
+  const im = await createImageBitmap(file).catch(() => { throw "This picture cannot be used."; }), k = Math.min(1, 128 / Math.max(im.width, im.height));
+  const c = el("canvas", { width: Math.max(1, Math.round(im.width * k)), height: Math.max(1, Math.round(im.height * k)) });
+  const g = c.getContext("2d"); g.imageSmoothingQuality = "high"; g.drawImage(im, 0, 0, c.width, c.height);
+  return c.toDataURL("image/png").split(",")[1];
+}
 const trailerLabel = () => [el("img", { src: "youtube.svg", alt: "" }), el("span", { textContent: "Watch trailer" })];
 async function trailer(f) {
   const d = $("video"), frame = el("div", { className: "screen" }, el("p", { textContent: "Loading the trailer" }));
@@ -253,6 +323,8 @@ let onPlayerError = null;
 addEventListener("message", e => onPlayerError?.(e));
 $("video").addEventListener("click", e => { if (e.target === $("video")) $("video").close(); });
 $("video").addEventListener("close", () => { if (!$("video").open) { onPlayerError = null; $("video").replaceChildren(); } });
+// their source has no order, so the likely main one goes first
+const languages = (f, m) => { const l = [...(f.lang || [])].sort(), here = /^(United States|USA|United Kingdom|UK|Canada|Australia|Ireland|New Zealand)/.test([m.country].flat()[0] || ""); return here && l.includes("English") ? ["English", ...l.filter(x => x !== "English")] : l; };
 async function details(f) {
   const d = $("details"), series = kindOf(f) === "series", data = el("dl"), description = el("p", { textContent: f.description || "" }), trailerSpot = el("span");
   const fillRows = rows => data.replaceChildren(...rows.filter(([, v]) => v).flatMap(([k, v]) => [el("dt", { textContent: k }), el("dd", { textContent: v })]));
@@ -263,14 +335,14 @@ async function details(f) {
   const image = el("img", { className: "thumb", alt: "", src: poster(f), onerror() { this.remove(); } });
   const status = el("p", { className: "muted small", textContent: "Loading details" });
   d.replaceChildren(el("button", { type: "button", className: "close", textContent: "Close", onclick: () => d.close() }), still,
-    el("div", { className: "content" }, image, el("div", { className: "text" }, el("h2", { id: "details-title", textContent: f.title + (f.year ? ` (${f.year})` : "") }), description, data, status, el("div", { className: "links" }, trailerSpot, ...links(f), addSpot(f)))));
+    el("div", { className: "content" }, image, el("div", { className: "text" }, el("h2", { id: "details-title", textContent: f.title + (f.year ? ` (${f.year})` : "") }), description, data, status, el("div", { className: "links" }, ...playButton(f), trailerSpot, ...links(f), addSpot(f)))));
   d.dataset.id = f.id; d.showModal(); d.scrollTop = 0;
   try {
     const m = await detailsFor(f);
     if (d.dataset.id !== f.id) return;
     description.textContent = m.description || f.description || "No description."; status.remove();
     const names = x => [x || []].flat().join(", ");
-    fillRows([...basics(m), ...(series ? seasons(m) : []), ["Director", names(m.director)], ["Writer", names(m.writer)], ["Cast", names(m.cast)], ["Country", m.country], ["Awards", m.awards]]);
+    fillRows([...basics(m), ...(series ? seasons(m) : []), ["Director", names(m.director)], ["Writer", names(m.writer)], ["Cast", names(m.cast)], ["Country", m.country], [f.lang?.length > 1 ? "Languages" : "Language", languages(f, m).join(", ")], ["Awards", m.awards]]);
     if (m.trailerStreams?.length) trailerSpot.replaceWith(el("button", { type: "button", className: "trailer", onclick: () => trailer(f) }, ...trailerLabel()));
   } catch { status.textContent = "More details are not available right now."; }
 }
@@ -314,7 +386,7 @@ function renderActions(v) {
   $("actions").replaceChildren(...buttons, mode("Done"));
 }
 function render() {
-  $("my-account").hidden = current !== "settings"; ["settings", "programs", "users"].forEach(i => { $(i).hidden = current !== "settings" || !me.admin; });
+  $("my-account").hidden = current !== "settings"; ["settings", "programs", "jellyfin", "users"].forEach(i => { $(i).hidden = current !== "settings" || !me.admin; });
   if (current === "settings") {
     $("title").textContent = LISTS.settings.name; $("description").textContent = LISTS.settings.description;
     $("filters").hidden = true; $("actions").replaceChildren(); $("grid").replaceChildren(); $("count").value = data.settings.top; $("count-series").value = data.settings.series_top; $("own-lists").replaceChildren(...data.settings.lists.map(ownList)); renderOrder();
@@ -336,7 +408,7 @@ function render() {
 }
 function openView(k) {
   current = k; $("filters").reset(); $("export").hidden = true; $("address").value = `${location.origin}/list/${isMine(k) ? me.listKey + "/" : ""}${k}.json`;
-  if (k === "settings") { if (me.admin) showPrograms(); showAccounts(); return render(); }
+  if (k === "settings") { if (me.admin) { showPrograms(); fetchJellyfin(); } showAccounts(); return render(); }
   if (k === "requests") { fetchRequests(); scrollTo(0, 0); return render(); }
   const missingId = R().program === "Sonarr" ? titlesIn(k).filter(f => !f.tvdb).length : 0;
   $("address-label").textContent = `List address for ${R().program}`;
@@ -383,7 +455,7 @@ async function load() {
   }
   for (const [k, [name, description, source]] of Object.entries(CRITICS)) if (data.lists[k]) LISTS[k] = { kind: "film", name, description, source, ranked: true };
   if (me.admin || !me.canAdd) LISTS.requests = { name: "Requests", description: me.admin ? "Titles other users are asking for. When you approve one, it goes to Radarr or Sonarr, tagged with the name of the user." : "Titles you have asked for. The administrator approves or declines them." };
-  LISTS.settings = { name: "Settings", description: me.admin ? "Lists, their order, the connection to Radarr and Sonarr, and users." : "Your account." };
+  LISTS.settings = { name: "Settings", description: me.admin ? "Lists, their order, the connection to Radarr, Sonarr and Jellyfin, and users." : "Your account." };
   return data;
 }
 function describeList(l) {

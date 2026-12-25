@@ -1,19 +1,21 @@
-"""CatalogARR: the page, the selection of each user, and list export in the form Radarr and Sonarr read. The connection to them is in programs.py."""
-import functools, itertools, json, os, re, sys, threading, unicodedata
+"""CatalogARR: the page, the selection of each user, and list export in the form Radarr and Sonarr read. The connection to them is in programs.py, collections in Jellyfin are in jellyfin.py."""
+import functools, html, itertools, json, os, re, sys, threading, unicodedata, urllib.parse
 from http.cookies import CookieError, SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-import programs, title_requests, users
+import jellyfin, programs, title_requests, users
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 LOCK = threading.Lock()
 TOP, MIN_COUNT, MAX_COUNT = 250, 10, 1000
 PREFIX = {"film": "", "series": "series-"}
 CRITICS = {"sight-and-sound", "metacritic", "rotten-tomatoes", "afi"}
+NAMES = {"popular": "Popular", "upcoming": "Coming to cinemas", "series-popular": "Popular", "series-upcoming": "Coming to TV",
+         "sight-and-sound": "Sight and Sound", "metacritic": "Metacritic", "rotten-tomatoes": "Rotten Tomatoes", "afi": "AFI"}  # as in web/app.js
 BUILT_IN = {i + k for i in PREFIX.values() for k in ("top", "popular", "upcoming", "my-list")} | CRITICS
 
 PERSONAL = {"my-list", "series-my-list"}
 COOKIE = "catalogarr"
-ADMIN_ONLY = {"/settings", "/programs", "/users"}
+ADMIN_ONLY = {"/settings", "/programs", "/users", "/jellyfin"}
 COMMANDS = ADMIN_ONLY | {"/setup", "/login", "/logout", "/password", "/my-list", "/add", "/requests"}
 
 
@@ -91,6 +93,33 @@ def all_lists(folder):
         output.update({prefix + k: v.get(k, []) for k in ("popular", "upcoming")})
     output.update({k: l for k, l in d.get("critics", {}).items() if k in CRITICS})
     return output
+
+
+def shared_lists(folder, partial=True):
+    """Lists that are the same for everyone, with their names, films first. With partial=False returns None until the first download is complete."""
+    d = load(folder, "titles.json", {})
+    if not partial and (not d or d.get("partial")):
+        return None
+    p = settings(folder)
+    genres = {l["id"]: l["genre"] for l in p["lists"]}
+    names = {**NAMES, "top": "Top %d" % p["top"], "series-top": "Top %d" % p["series_top"], **{l["id"]: l["name"] for l in p["lists"]}}
+    l = [{"id": i, "kind": list_kind(folder, i), "name": names[i], "genre": genres.get(i), "titles": t} for i, t in all_lists(folder).items()]
+    l.sort(key=lambda x: x["kind"] == "series")
+    # the same order as in the menu: films, series, critics, and the saved order within each group
+    menu, kinds = [], {x["id"]: "critics" if x["id"] in CRITICS else x["kind"] for x in l}
+    for group in ("film", "series", "critics"):
+        usual = [i for i in (NAMES if group == "critics" else kinds) if kinds.get(i) == group]
+        m = [i for i in p["order"] if i in usual]
+        for n, i in enumerate(usual):  # one without a saved place goes after its usual predecessor, as in web/app.js
+            if i not in m:
+                m.insert(m.index(usual[n - 1]) + 1 if n else 0, i)
+        menu += m
+    return [{**x, "place": menu.index(x["id"]) + 1} for x in l]
+
+
+def changed(folder):
+    """Differs from the last time when the lists or the settings have been saved."""
+    return [os.path.getmtime(p) if os.path.exists(p := os.path.join(folder, n)) else 0 for n in ("titles.json", "settings.json")]
 
 
 def list_kind(folder, name):
@@ -184,16 +213,50 @@ class Page(SimpleHTTPRequestHandler):
             name = m[2]
             l = get_list(folder, name, users.from_key(folder, m[1]) if m[1] else None)
             return self.json({}, 404) if l is None else self.json(export_list(list_kind(folder, name), l))
-        if path not in ("/titles.json", "/library", "/programs", "/users", "/requests"):
+        if path in ("/play", "/play-logo"):
+            return self.play(path)
+        if path not in ("/titles.json", "/library", "/programs", "/users", "/requests", "/jellyfin"):
             return super().do_GET()
         if not (k := self.allowed(path)):
             return
         if path == "/titles.json":
             d = load(folder, "titles.json", None)
-            return self.json({"refreshed": d["refreshed"], "errors": d["errors"], "partial": bool(d.get("partial")), "lists": all_lists(folder), "mine": my_list(folder, k), "settings": settings(folder)}) if d else self.json({}, 503)
+            return self.json({"refreshed": d["refreshed"], "errors": d["errors"], "partial": bool(d.get("partial")), "lists": all_lists(folder), "mine": my_list(folder, k), "settings": settings(folder), "play": jellyfin.playable(folder, self.titles_of(k))}) if d else self.json({}, 503)
+        if path == "/jellyfin":
+            return self.json(jellyfin.status(folder, shared_lists(folder)))
         if path == "/requests":
             return self.json(title_requests.listing(folder, k))
         self.json({"/library": programs.library, "/programs": programs.status, "/users": lambda m: [users.public(x) for x in users.load_all(m)]}[path](folder))
+
+    def play(self, path):
+        """The button is a plain link, so the browser opens the new tab without a blocked pop-up."""
+        k = users.from_session(self.folder, self.token())
+        code, kind, b = 401, "text/html; charset=utf-8", "Please sign in."
+        if k and path == "/play-logo":
+            try:
+                with open(os.path.join(self.folder, "play-logo.png"), "rb") as f:
+                    code, kind, b = 200, "image/png", f.read()
+            except FileNotFoundError:
+                code, b = 404, "There is no logo."
+        elif k:
+            try:
+                f = self.titles_of(k)[urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)["id"][0]]
+                address = jellyfin.play_address(self.folder, f)
+                self.send_response(302); self.send_header("Location", address); self.send_header("Content-Length", "0")
+                return self.end_headers()
+            except KeyError:
+                code, b = 404, "This title is not on any list."
+            except programs.UserError as e:
+                code, b = 503, str(e)
+        if isinstance(b, str):
+            b = ('<!doctype html><meta charset="utf-8"><title>CatalogARR</title><body style="font:18px system-ui;background:#101116;color:#eee;padding:12vh 24px;text-align:center">' + html.escape(b)).encode()
+        self.send_response(code); self.send_header("Content-Type", kind); self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(b)
+
+    def titles_of(self, k):
+        return {f["id"]: {"kind": "film", **f} for f in my_list(self.folder, k)} | known_titles(self.folder)
 
     def do_POST(self):
         # the required Content-Type stops other web sites from sending commands from your browser
@@ -238,11 +301,15 @@ class Page(SimpleHTTPRequestHandler):
     def command_programs(self, d, k):
         self.json(programs.connect(self.folder, d))
 
+    def command_jellyfin(self, d, k):
+        jellyfin.manage(self.folder, d, l := shared_lists(self.folder))
+        self.json(jellyfin.status(self.folder, l))
+
     def command_add(self, d, k):
         self.json(title_requests.add(self.folder, self.find_title(d["id"], k), k))
 
     def find_title(self, i, k):
-        return ({f["id"]: {"kind": "film", **f} for f in my_list(self.folder, k)} | known_titles(self.folder))[i]
+        return self.titles_of(k)[i]
 
     def command_requests(self, d, k):
         if d["action"] in ("approve", "decline"):
@@ -268,4 +335,6 @@ class Page(SimpleHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    ThreadingHTTPServer(("", int(sys.argv[2])), functools.partial(Page, folder=sys.argv[1])).serve_forever()
+    F = sys.argv[1]
+    threading.Thread(target=jellyfin.worker, args=(F, lambda: shared_lists(F, partial=False), lambda: changed(F)), daemon=True).start()
+    ThreadingHTTPServer(("", int(sys.argv[2])), functools.partial(Page, folder=F)).serve_forever()

@@ -7,6 +7,12 @@ links.json
 my-list-*.json
 settings.json
 programs.json
+jellyfin.json
+covers/
+jellyfin-titles.json
+play-logo.png
+jellyfin-state.json
 users.json
 sessions.json
 requests.json
+coming/

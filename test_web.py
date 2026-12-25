@@ -1,5 +1,6 @@
 import functools, json, os, tempfile, threading, unittest, urllib.error, urllib.request
-import users, web
+from unittest import mock
+import refresh, users, web
 
 
 class Test(unittest.TestCase):
@@ -99,6 +100,17 @@ class Test(unittest.TestCase):
             self.assertEqual(self.ask("/my-list", d, content_type)[0], 400)
         self.assertEqual(self.ask(self.my_list + "my-list.json")[1], [])
 
+
+class Languages(unittest.TestCase):
+    def test_links_and_languages(self):
+        v = lambda **k: {a: {"value": b} for a, b in k.items()}
+        rows = [v(i="tt1", rt="m/a_long", lang="American English"), v(i="tt1", rt="m/a", lang="German"), v(i="tt1", rt="m/a", lang="English"), v(i="tt2", mc="movie/b", lang="no linguistic content")]
+        known, asked = {"tt1": {"mc": "movie/a"}, "tt3": {"lang": ["French"]}, "tt4": {"lang": [], "rt": "m/d"}}, []
+        with mock.patch.object(refresh, "wikidata", lambda q: asked.append(q) or rows), mock.patch.object(refresh.time, "sleep"):
+            refresh.links(["tt1", "tt2", "tt3", "tt4"], {"tt4"}, known)
+        self.assertEqual(known, {"tt1": {"mc": "movie/a", "rt": "m/a", "lang": ["English", "German"]}, "tt2": {"mc": "movie/b", "lang": []}, "tt3": {"lang": ["French"]}, "tt4": {"lang": [], "rt": "m/d"}})
+        self.assertNotIn("tt3", asked[0]); self.assertIn("tt4", asked[0])
+        self.assertEqual([refresh.language(n) for n in ("Brazilian Portuguese", "French Sign Language", "Mandarin", "Persian language")], ["Portuguese", "French Sign Language", "Mandarin", "Persian"])
 
 if __name__ == "__main__":
     unittest.main()

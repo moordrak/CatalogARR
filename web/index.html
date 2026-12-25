@@ -39,6 +39,22 @@
       <p class="muted small">Connect them to see what is already in your library and to add titles with one click. You will find the API key in each program under Settings, General. The key stays on the server and is never shown on this page.</p>
       <div id="connections"></div>
     </section>
+    <section id="jellyfin" class="glass" hidden>
+      <h2>Jellyfin collections</h2>
+      <p class="muted small">Makes a collection from each list, with the titles that are in your Jellyfin library, on every server you connect. Collections are visible in all Jellyfin apps, including the ones on TV. They are updated by themselves when the lists change and once an hour. You will find or create the API key in Jellyfin under Dashboard, API Keys.</p>
+      <div id="servers"></div>
+      <div class="buttons"><button type="button" class="btn" id="add-server">Add a server</button><button type="button" class="btn" id="update-collections">Update now</button></div>
+      <label class="check"><input type="checkbox" id="covers"> <span>Make a cover image for each collection</span></label>
+      <h3>Play button</h3>
+      <p class="muted small">Titles that are in Jellyfin get a button that opens them there. When it is clicked, the first server above that responds is used. If your users reach Jellyfin at another address, for example through a reverse proxy, enter it here.</p>
+      <div id="play-button"></div>
+      <h3>Announced titles</h3>
+      <p class="muted small">Shows Coming to cinemas and Coming to TV in Jellyfin as two libraries, with a poster, a description and the date. There is nothing to play in them; a title leaves when it is no longer on the list. CatalogARR writes them to the folder <code>coming</code> in its data folder. Jellyfin has to see that folder too, so enter its path there. The two lists then have no collections.</p>
+      <form id="coming" class="program"></form>
+      <h3>Lists that become collections</h3>
+      <div id="collection-lists"></div>
+      <p class="muted small">Only collections made here are ever changed or removed. When you untick a list, its collection is removed from Jellyfin, the titles stay. My list is personal, so it does not become a collection.</p>
+    </section>
     <section id="users" class="glass" hidden>
       <h2>Users</h2>
       <p class="muted small">Everyone has their own My list. Only you can change the settings. What other users want to add waits for your approval under Requests, unless you allow them to add titles themselves.</p>

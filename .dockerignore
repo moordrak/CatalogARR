@@ -2,5 +2,6 @@
 !*.py
 !critics.json
 !web
+!fonts
 !docker/start.sh
 test_*.py

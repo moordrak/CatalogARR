@@ -1,6 +1,6 @@
 # CatalogARR
 
-A self-hosted page with film and series lists, ranked by IMDb ratings, that Radarr and Sonarr can import. It needs only Python 3, with no extra packages, and no API key for the lists.
+A self-hosted page with film and series lists, ranked by IMDb ratings, that Radarr and Sonarr can import. It needs only Python 3 and no API key for the lists. Pillow is used for the cover images of Jellyfin collections; everything else works without it.
 
 ## What it does
 
@@ -10,6 +10,8 @@ A self-hosted page with film and series lists, ranked by IMDb ratings, that Rada
 - Optional connection to Radarr and Sonarr: see what is already in the library and add titles with one click.
 - Users can request titles. The administrator approves or declines them.
 - Titles added from the page are tagged with the name of the user in Radarr and Sonarr.
+- Optional collections in Jellyfin, on one or more servers: each list becomes a collection with the titles you already have.
+- Optional button that opens a title in Jellyfin, and announced titles shown there as two libraries.
 
 ![Top 250 films](images/films.jpg)
 
@@ -65,6 +67,19 @@ The page is then on port 80. Run the same script from a newer copy to upgrade.
 
 List addresses work without signing in, because Radarr and Sonarr have to read them. The address of a personal list contains a secret key, so do not share it.
 
+## Jellyfin collections
+
+Settings, Jellyfin collections. Add each server with its address and an API key (in Jellyfin: Dashboard, API Keys), then untick the lists you do not want.
+
+- A collection has the same name as the list and holds the titles from it that are in the Jellyfin library, matched by IMDb id (series also by TVDB id). A list without any such title gets no collection.
+- When a film and a series list share a name, the second collection gets the addition "series". When you already have a collection with that name, the new one gets the addition "(CatalogARR)".
+- In Jellyfin these collections come before all others, in the same order as in the menu of CatalogARR. A hidden sort title does that, the names stay as they are.
+- Collections are updated when the lists or settings change and once an hour. Only collections made by CatalogARR are changed or removed; your own stay as they are.
+- Each collection gets a cover image: the name of the list over a wall of its posters. CatalogARR draws it itself, and makes it again when the first titles or the name of the list change. A checkbox in the settings turns this off; covers already sent stay.
+- Titles that are in Jellyfin get a button in their details that opens them there. The servers are asked only when the button is clicked, and the first one that responds is used, so a second server can serve as a backup. The name, the logo and the address of the button are in the settings.
+- Announced titles can be shown too. "Coming to cinemas" and "Coming to TV" then become two libraries instead of collections, with a poster, a description and the date of each title, and nothing to play. CatalogARR writes these placeholders to the folder `coming` in its data folder (`/var/lib/catalogarr/coming`, or `/data/coming` in Docker). Mount a folder there that Jellyfin can also see, for example from a NAS, then turn it on in the settings and enter the path as Jellyfin sees it. All your Jellyfin servers must see it under the same path. Users who may not see all libraries need access to these two in Jellyfin.
+- My list is personal, so it does not become a collection.
+
 ## Security
 
 - Passwords are stored only as scrypt hashes. API keys stay on the server, in a file only the service can read, and are never sent to the browser.
@@ -82,7 +97,7 @@ docker exec -it catalogarr python users.py /data USERNAME
 ## Tests
 
 ```bash
-python3 -B -m unittest test_web test_programs test_users
+python3 -B -m unittest test_web test_programs test_users test_jellyfin test_coming test_covers
 ```
 
 ## Sources
@@ -90,6 +105,8 @@ python3 -B -m unittest test_web test_programs test_users
 Ratings come from the [IMDb non-commercial datasets](https://developer.imdb.com/non-commercial-datasets/), so use this page for personal, non-commercial purposes only. Other data comes from MDBList, Cinemeta, TVmaze and Wikidata. Trailers play from YouTube.
 
 CatalogARR is not affiliated with IMDb, TheTVDB, Metacritic, Rotten Tomatoes, YouTube, Radarr or Sonarr. Their names and logos belong to their owners.
+
+The font on the covers is Open Sans, under the SIL Open Font License (`fonts/OpenSans-OFL.txt`).
 
 ## License
 
