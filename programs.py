@@ -50,13 +50,13 @@ def reason(e):
         return ""
 
 
-def ask(name, p, path, body=None, **query):
+def ask(name, p, path, body=None, method=None, **query):
     n = NAMES[name]
     r = urllib.request.Request(p["url"] + "/api/v3/" + path + ("?" + urllib.parse.urlencode(query) if query else ""), None if body is None else json.dumps(body).encode(),
-                               {"X-Api-Key": p["key"], "Accept": "application/json", "Content-Type": "application/json"})
+                               {"X-Api-Key": p["key"], "Accept": "application/json", "Content-Type": "application/json"}, method=method)
     try:
         with OPENER.open(r, timeout=20) as o:
-            return json.load(o)
+            return {} if o.status == 204 else json.load(o)  # newer versions answer a removal without content
     except urllib.error.HTTPError as e:
         with e:
             if e.code in (401, 403):
@@ -214,3 +214,72 @@ def add(folder, f, kind, users):
         if (folder, name) in cached:
             cached[folder, name][1].update(dict.fromkeys([f["id"], *ids_of(name, x)], s))
     return {"state": s}
+
+
+# Import lists: Radarr and Sonarr read a list of this page by themselves and add what is on it.
+IMPORTS = {"radarr": ("StevenLuImport", "link"), "sonarr": ("CustomImport", "baseUrl")}
+HARMLESS = ("disabled", "logOnly")  # with any other level the program removes or stops following titles that are on no list
+
+
+def list_path(x):
+    """The address of our list without the server, so a list entered by hand or under another name of this server is recognised too."""
+    implementation, field = IMPORTS["radarr" if x.get("implementation") == IMPORTS["radarr"][0] else "sonarr"]
+    if x.get("implementation") != implementation:
+        return None
+    url = next((f.get("value") for f in x["fields"] if f["name"] == field), None) or ""
+    m = re.search(r"/list/(?:[0-9a-f]{32}/)?[a-z0-9-]+\.json$", url)
+    return m and m[0]
+
+
+def synced(folder):
+    """For each connected program {path of the list: its import list} or an error."""
+    d = load(folder)
+
+    def one(name):
+        try:
+            return name, {"lists": {t: {"on": bool(x.get("enabled", True) and x.get("enableAuto", x.get("enableAutomaticAdd")))} for x in ask(name, d[name], "importlist") if (t := list_path(x))}}
+        except UserError as e:
+            return name, {"lists": {}, "error": str(e)}
+    with ThreadPoolExecutor(2) as x:
+        return dict(x.map(one, [i for i in NAMES if i in d]))
+
+
+def sync(folder, kind, path, title, user, d):
+    """Adds the list as an import list, or changes the one that is already there, and starts the first reading."""
+    name = program_for(kind)
+    p, (implementation, field) = load(folder).get(name), IMPORTS[name]
+    if not p:
+        raise UserError("%s is not connected. Open Settings." % NAMES[name])
+    url, search = clean_url(d["address"]) + path, d["search"] is True
+    o = options(name, p)
+    if d["profile"] not in [i["id"] for i in o["profiles"]] or d["folder"] not in o["folders"]:
+        raise UserError("Choose a quality profile and a folder.")
+    if ask(name, p, "config/importlist").get("listSyncLevel", "disabled") not in HARMLESS:
+        raise UserError("%s is set to clean its library: it would remove or stop following everything that is on no list. Turn off Clean Library Level under Settings, %s first." % (NAMES[name], "Lists" if name == "radarr" else "Import Lists"))
+    existing = ask(name, p, "importlist")
+    old = next((x for x in existing if list_path(x) == path), None)
+    x = old or next((s for s in ask(name, p, "importlist/schema") if s["implementation"] == implementation), None)
+    if not x:
+        raise UserError("This version of %s cannot read our lists." % NAMES[name])
+    if not old:
+        base, taken = "CatalogARR: " + title, {e["name"].casefold() for e in existing}
+        x = {**{k: v for k, v in x.items() if k not in ("id", "presets")}, "name": next(n for n in [base] + ["%s %d" % (base, i) for i in range(2, 99)] if n.casefold() not in taken), "tags": user_tags(name, p, [user])}
+    x = {**x, "fields": [{**f, "value": url} if f["name"] == field else f for f in x["fields"]], "qualityProfileId": d["profile"], "rootFolderPath": d["folder"]}
+    if name == "radarr":
+        x.update(enabled=True, enableAuto=True, searchOnAdd=search, monitor="movieOnly", minimumAvailability="released")
+    else:
+        x.update(enableAutomaticAdd=True, searchForMissingEpisodes=search, shouldMonitor="all", monitorNewItems="all", seriesType="standard", seasonFolder=True)
+    x = ask(name, p, "importlist/%d" % old["id"], x, "PUT") if old else ask(name, p, "importlist", x)
+    try:
+        ask(name, p, "command", {"name": "ImportListSync", "definitionId": x["id"]})
+    except UserError:  # it will be read at the next regular time
+        pass
+
+
+def stop_sync(folder, kind, path):
+    """The titles that are already there stay."""
+    name = program_for(kind)
+    if p := load(folder).get(name):
+        for x in ask(name, p, "importlist"):
+            if list_path(x) == path:
+                ask(name, p, "importlist/%d" % x["id"], method="DELETE")

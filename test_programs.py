@@ -41,6 +41,46 @@ class Fake(BaseHTTPRequestHandler):
         pass
 
 
+class Lists(Fake):
+    """The same with import lists; it reads the address of a new list, like the real one."""
+    def reply_error(self, text):
+        self.reply([{"errorMessage": text}], 400)
+
+    def do_GET(self):
+        s, path = self.server, self.path.replace("/api/v3/", "")
+        if self.headers.get("X-Api-Key") != KEY or not path.startswith(("importlist", "config")):
+            return super().do_GET()
+        radarr = s.name == "Radarr"
+        schema = {"implementation": "StevenLuImport" if radarr else "CustomImport", "configContract": "c", "fields": [{"name": "link" if radarr else "baseUrl", "value": "x"}, {"name": "other", "value": 1}], "presets": [], "name": "", "tags": []}
+        self.reply({"importlist": s.lists, "importlist/schema": [{"implementation": "Other", "fields": []}, schema], "config/importlist": {"listSyncLevel": s.level}}[path])
+
+    def body(self):
+        return json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+
+    def keep(self, d, i):
+        url = d["fields"][0]["value"]
+        try:
+            with urllib.request.urlopen(url, timeout=5) as o:
+                assert json.load(o)
+        except (OSError, AssertionError):
+            return self.reply_error("Unable to connect to import list")
+        self.server.lists = [x for x in self.server.lists if x["id"] != i] + [{**d, "id": i}]
+        self.reply({**d, "id": i}, 201)
+
+    def do_POST(self):
+        if self.path.endswith("/importlist"):
+            return self.keep(self.body(), max(x["id"] for x in self.server.lists) + 1)
+        if self.path.endswith("/command"):
+            self.server.commands.append(self.body()); return self.reply({}, 201)
+        super().do_POST()
+
+    def do_PUT(self):
+        self.keep(self.body(), int(self.path.split("/")[-1]))
+
+    def do_DELETE(self):
+        self.server.lists = [x for x in self.server.lists if x["id"] != int(self.path.split("/")[-1])]; self.reply(b"", 204)  # newer versions send no content
+
+
 class Test(unittest.TestCase):
     def serve(self, h, **k):
         s = ThreadingHTTPServer(("127.0.0.1", 0), h); s.__dict__.update(k)
@@ -166,6 +206,51 @@ class Test(unittest.TestCase):
         self.cookie = admin; self.ask("/users", {"action": "remove", "id": next(u["id"] for u in self.ask("/users")[1] if u["name"] == "Ana")})
         self.assertEqual(as_user(admin)[1], [])
         self.ask("/programs", {"program": "radarr", "url": ""}); self.assertIn("not connected", as_user(z, "send", "tt1")[1]["error"])
+
+    def test_sync(self):
+        theirs = {"id": 1, "name": "Theirs", "implementation": "StevenLu2Import", "fields": [{"name": "source", "value": 0}]}
+        for s in (self.r, self.s):
+            s.RequestHandlerClass = Lists; s.lists, s.level, s.commands = [theirs], "disabled", []
+        on = {"action": "on", "list": "top", "address": self.w.url, "profile": 4, "folder": "/b", "search": False}
+        self.assertEqual(self.ask("/sync")[1], {})
+        self.assertIn("not connected", self.ask("/sync", on)[1]["error"])
+        for n, s in (("radarr", self.r), ("sonarr", self.s)):
+            self.ask("/programs", {"program": n, "url": s.url, "key": KEY})
+        self.assertEqual(self.ask("/sync")[1], {"radarr": {"lists": {}}, "sonarr": {"lists": {}}})
+        self.assertEqual(self.ask("/sync", on), (200, {"radarr": {"lists": {"/list/top.json": {"on": True}}}, "sonarr": {"lists": {}}}))
+        x = self.r.lists[1]
+        self.assertEqual({k: x[k] for k in ("name", "qualityProfileId", "rootFolderPath", "searchOnAdd", "enableAuto", "minimumAvailability", "tags")},
+                         {"name": "CatalogARR: Top 250", "qualityProfileId": 4, "rootFolderPath": "/b", "searchOnAdd": False, "enableAuto": True, "minimumAvailability": "released", "tags": [21]})
+        self.assertEqual(x["fields"], [{"name": "link", "value": self.w.url + "/list/top.json"}, {"name": "other", "value": 1}])
+        self.assertEqual(self.r.commands, [{"name": "ImportListSync", "definitionId": x["id"]}])
+        self.ask("/sync", {**on, "search": True})  # again: changed, not doubled
+        self.assertEqual([(l["name"], l.get("searchOnAdd")) for l in self.r.lists], [("Theirs", None), ("CatalogARR: Top 250", True)])
+        self.ask("/sync", {**on, "list": "series-top"})
+        x = self.s.lists[1]
+        self.assertEqual((x["fields"][0]["value"], x["shouldMonitor"], x["enableAutomaticAdd"], x["seasonFolder"], x["searchForMissingEpisodes"]), (self.w.url + "/list/series-top.json", "all", True, True, False))
+        # a personal list has the secret key in its address
+        self.assertIn("nothing on this list", self.ask("/sync", {**on, "list": "my-list"})[1]["error"])
+        self.ask("/my-list", {"add": ["tt1"]}); key = self.ask("/session")[1]["user"]["listKey"]
+        self.assertIn("/list/%s/my-list.json" % key, self.ask("/sync", {**on, "list": "my-list"})[1]["radarr"]["lists"])
+        self.assertEqual(self.r.lists[-1]["name"], "CatalogARR: My list")
+        for bad in ({"list": "missing"}, {"action": "x"}, {"address": 5}):
+            self.assertEqual(self.ask("/sync", {**on, **bad})[0], 400, bad)
+        for bad, text in (({"profile": 9}, "Choose"), ({"folder": "/x"}, "Choose"), ({"address": "http://127.0.0.1:1"}, "Unable to connect")):
+            self.assertIn(text, self.ask("/sync", {**on, **bad})[1]["error"])
+        # stopping leaves all other lists alone, and so does removing a list of ours in the settings
+        self.assertEqual(list(self.ask("/sync", {"action": "off", "list": "top"})[1]["radarr"]["lists"]), ["/list/%s/my-list.json" % key])
+        self.ask("/settings", {"top": 250, "series_top": 250, "lists": [{"name": "Old", "count": 5, "to": 2001}]}); self.ask("/sync", {**on, "list": "old"})
+        self.assertEqual(len(self.r.lists), 3)
+        self.assertEqual(self.ask("/settings", {"top": 250, "series_top": 250, "lists": []})[0], 200)
+        self.assertEqual([l["name"] for l in self.r.lists], ["Theirs", "CatalogARR: My list"])
+        # a program that cleans its library would lose everything that is on no list
+        for level in ("removeAndDelete", "keepAndUnmonitor"):
+            self.r.level = level
+            self.assertIn("Clean Library Level", self.ask("/sync", on)[1]["error"]); self.assertEqual(len(self.r.lists), 2)
+        # only the administrator
+        self.ask("/users", {"action": "add", "name": "ana", "password": "test-password", "canAdd": True}); self.cookie = None
+        self.ask("/login", {"name": "ana", "password": "test-password"})
+        self.assertEqual((self.ask("/sync")[0], self.ask("/sync", on)[0]), (403, 403))
 
 
 if __name__ == "__main__":

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A button on each list that keeps it in sync with Radarr or Sonarr. It makes the import list there, and removes it again.
+
 ## v1.5.0
 
 Search.

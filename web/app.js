@@ -19,7 +19,7 @@ const WORDS = {
 const GENRES = ["Action", "Adventure", "Animation", "Biography", "Comedy", "Crime", "Documentary", "Drama", "Family", "Fantasy", "Film-Noir", "History", "Horror", "Music", "Musical", "Mystery", "Romance", "Sci-Fi", "Sport", "Thriller", "War", "Western"];
 // state from Radarr and Sonarr: a button or a label on the card
 const STATES = { have: "In library", partial: "Partly in library" };
-let library = {}, requests = [];
+let library = {}, requests = [], syncs = {};
 let me = null; // the signed-in user
 let person = null, found = { titles: [], count: 0 }; // the chosen person { id, name, roles } and the titles of the current search
 let LISTS = {}, data, current = "top", selecting = false, selected = new Map(), all = new Map();
@@ -182,7 +182,7 @@ function programForm(id, s) {
     btn.disabled = true; status.className = "small muted"; status.textContent = "Checking";
     try {
       const o = await send("programs", { program: id, ...d });
-      o.url && toast(`${name} is connected`); form.replaceWith(programForm(id, o)); fetchLibrary();
+      o.url && toast(`${name} is connected`); form.replaceWith(programForm(id, o)); fetchLibrary(); fetchSyncs();
     } catch (e) { btn.disabled = false; status.className = "small bad"; status.textContent = e; }
   };
   const form = el("form", { className: "program", onsubmit: e => { e.preventDefault(); submit({ url: url.value, key: key.value, ...(profile ? { profile: +profile.value, folder: folder.value } : {}), search: search.checked }); } },
@@ -377,7 +377,7 @@ function renderActions(v) {
   if (current === "search" && !selecting) return $("actions").replaceChildren(...(v.length ? [g("Select", () => { selecting = true; render(); })] : []));
   const exportButton = g("Export list", () => { $("export").hidden = !$("export").hidden; }, "primary");
   const mode = t => g(t, () => { selecting = !selecting; if (selecting) $("export").hidden = true; render(); }, selecting ? "primary" : "");
-  if (!selecting) return $("actions").replaceChildren(...(titlesIn(current).length ? [mode("Select"), exportButton] : []));
+  if (!selecting) return $("actions").replaceChildren(...(titlesIn(current).length ? [mode("Select"), ...syncButton(g), exportButton] : []));
   const buttons = [], all = v.length && v.every(f => selected.has(f.id));
   if (isMine(current)) {
     const myIds = titlesIn(current).map(f => f.id);
@@ -523,6 +523,43 @@ $("save-search").onsubmit = async e => {
   } catch (x) { toast(typeof x === "string" ? x : "Not saved, please try again"); }
   b.disabled = false;
 };
+/* An import list in Radarr or Sonarr, made and removed with one button. */
+const listPath = k => `/list/${isMine(k) ? me.listKey + "/" : ""}${k}.json`;
+function syncButton(make) {
+  const name = R().program, s = syncs[name.toLowerCase()];
+  if (!me.admin || !s || s.error) return [];
+  return [make(s.lists[listPath(current)] ? `Synced with ${name}` : `Sync with ${name}`, openSync, s.lists[listPath(current)] ? "synced" : "")];
+}
+async function fetchSyncs() {
+  if (!me.admin) return;
+  try { const r = await api("sync", { cache: "no-cache" }); if (r.ok) showSyncs(await r.json()); } catch {}
+}
+function showSyncs(d) { syncs = d; if (LISTS[current].kind && !selecting) renderActions(visibleTitles()); }
+async function openSync() {
+  const k = current, kind = LISTS[k].kind, name = R().program, id = name.toLowerCase(), d = $("sync"), on = syncs[id].lists[listPath(k)], every = id === "radarr" ? "once a day" : "every 6 hours";
+  const status = el("p", { className: "small bad", role: "alert" }), body = el("div", { className: "sync-body" }), btn = (textContent, className, onclick) => el("button", { type: "button", className: "btn " + className, textContent, onclick });
+  const submit = async (b, data, done) => {
+    b.disabled = true; status.textContent = "";
+    try { showSyncs(await send("sync", { list: k, ...data })); d.close(); toast(done); setTimeout(fetchLibrary, 15000); } catch (e) { status.textContent = e; b.disabled = false; }
+  };
+  d.replaceChildren(el("h2", { id: "sync-title", textContent: `${LISTS[k].name} and ${name}` }), body); d.showModal();
+  if (on) {
+    const stop = btn("Stop syncing", "", () => submit(stop, { action: "off" }, `${name} no longer reads this list`));
+    return body.replaceChildren(el("p", { textContent: `${name} reads this list ${every} and adds new titles by itself.${on.on ? "" : ` The list is turned off in ${name}.`}` }), el("p", { className: "muted small", textContent: `When you stop, everything that is already in ${name} stays there.` }), status, el("div", { className: "buttons" }, btn("Close", "primary", () => d.close()), stop));
+  }
+  body.replaceChildren(el("p", { className: "muted", textContent: `Asking ${name} for its profiles and folders` }));
+  let s;
+  try { const r = await api("programs", { cache: "no-cache" }); if (!r.ok) throw 0; s = (await r.json())[id]; if (s.error) throw s.error; } catch (e) { return body.replaceChildren(el("p", { className: "bad", textContent: typeof e === "string" ? e : `${name} could not be reached.` }), btn("Close", "", () => d.close())); }
+  await fetchLibrary();
+  const titles = titlesIn(k).filter(f => kind === "series" ? f.tvdb : kindOf(f) === "film"), n = titles.filter(f => !libraryState(f)).length, what = n === 1 && kind === "film" ? "film" : WORDS[kind].all;
+  const choice = (l, v) => { const e = el("select"); options(e, l, v); return e; }, field = (t, e) => el("label", {}, t, e);
+  const profile = choice(s.profiles.map(p => [p.id, p.name]), s.profile), folder = choice(s.folders.map(m => [m, m]), s.folder), search = el("input", { type: "checkbox", checked: s.search }), address = el("input", { type: "text", inputMode: "url", value: location.origin, required: true, spellcheck: false, autocomplete: "off" });
+  const effect = el("p"), say = () => { effect.textContent = n ? `${n} ${what} from this list ${n === 1 && kind === "film" ? "is" : "are"} not in ${name} yet. ${name} will add ${n === 1 ? "it" : "all of them"}${search.checked ? " and start downloading" : ", but not search for them right away"}.` : `Everything on this list is already in ${name}.`; }; search.onchange = say; say();
+  const start = btn("Start syncing", "primary", () => submit(start, { action: "on", address: address.value, profile: +profile.value, folder: folder.value, search: search.checked }, `${name} now reads this list`));
+  body.replaceChildren(effect, el("p", { className: "muted small", textContent: `After that ${name} reads the list ${every} and adds new titles by itself. Titles that leave the list stay in ${name}.` }),
+    field("Quality profile", profile), field("Folder", folder), el("label", { className: "check" }, search, el("span", { textContent: "Start searching as soon as a title is added" })), field(`Address of this page, as ${name} sees it`, address), status, el("div", { className: "buttons" }, start, btn("Cancel", "", () => d.close())));
+}
+$("sync").addEventListener("click", e => { if (e.target === $("sync")) $("sync").close(); });
 async function downloadList() {
   let d;
   try { await queue; const r = await fetch($("address").value); if (!r.ok) throw 0; d = await r.json(); } catch { return toast("The download failed"); }
@@ -599,7 +636,7 @@ $("settings").addEventListener("submit", async e => {
   if (lists.some(l => l.from && l.to && l.from > l.to)) return toast("From year must not be later than To year");
   try {
     await send("settings", { top: +$("count").value, series_top: +$("count-series").value, lists, order: [...document.querySelectorAll("#order li")].map(r => r.dataset.id) });
-    await load(); render(); toast("Settings saved");
+    await load(); render(); fetchSyncs(); toast("Settings saved");
   } catch (e) { toast(typeof e === "string" ? e : "Not saved, please try again"); }
 });
 $("sign-out").onclick = async () => { try { await send("logout", { x: 1 }); location.reload(); } catch (e) { toast(e); } };
@@ -623,7 +660,7 @@ function showUpdated(d) {
 let refill;
 const start = () => load().then(d => {
   showUpdated(d);
-  openView(menuOrder()[0][0]); backdrop(); fetchRequests().then(fetchLibrary);
+  openView(menuOrder()[0][0]); backdrop(); fetchRequests().then(fetchLibrary); fetchSyncs();
   if (LISTS.requests) setInterval(() => document.hidden || fetchRequests(), 60000);
 }).catch(e => {
   $("filters").hidden = true;

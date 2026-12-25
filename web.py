@@ -16,7 +16,7 @@ BUILT_IN = {i + k for i in PREFIX.values() for k in ("top", "popular", "upcoming
 
 PERSONAL = {"my-list", "series-my-list"}
 COOKIE = "catalogarr"
-ADMIN_ONLY = {"/settings", "/programs", "/users", "/jellyfin"}
+ADMIN_ONLY = {"/settings", "/programs", "/users", "/jellyfin", "/sync"}
 COMMANDS = ADMIN_ONLY | {"/setup", "/login", "/logout", "/password", "/my-list", "/add", "/requests"}
 
 
@@ -229,7 +229,7 @@ class Page(SimpleHTTPRequestHandler):
             return self.json({}, 404) if l is None else self.json(export_list(list_kind(folder, name), l))
         if path in ("/play", "/play-logo"):
             return self.play(path)
-        if path not in ("/titles.json", "/library", "/programs", "/users", "/requests", "/jellyfin", "/people", "/search", "/choices"):
+        if path not in ("/titles.json", "/library", "/programs", "/users", "/requests", "/jellyfin", "/people", "/search", "/choices", "/sync"):
             return super().do_GET()
         if not (k := self.allowed(path)):
             return
@@ -242,7 +242,7 @@ class Page(SimpleHTTPRequestHandler):
             return self.json(jellyfin.status(folder, shared_lists(folder)))
         if path == "/requests":
             return self.json(title_requests.listing(folder, k))
-        self.json({"/library": programs.library, "/programs": programs.status, "/users": lambda m: [users.public(x) for x in users.load_all(m)]}[path](folder))
+        self.json({"/library": programs.library, "/sync": programs.synced, "/programs": programs.status, "/users": lambda m: [users.public(x) for x in users.load_all(m)]}[path](folder))
 
     def search(self, path, k):
         q = {a: b[0] for a, b in urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).items()}
@@ -328,9 +328,34 @@ class Page(SimpleHTTPRequestHandler):
 
     def command_settings(self, d, k):
         with LOCK:
-            d = clean_settings(d, settings(self.folder))
+            old = settings(self.folder)
+            d = clean_settings(d, old)
             save(self.folder, "settings.json", d)
+        kept = {l["id"] for l in d["lists"]}
+        for l in old["lists"]:
+            if l["id"] not in kept:
+                try:  # otherwise Radarr or Sonarr would keep asking for a list that is gone
+                    programs.stop_sync(self.folder, l["kind"], "/list/%s.json" % l["id"])
+                except programs.UserError as e:
+                    print("Import list:", l["id"], e, flush=True)
         self.json(settings(self.folder))
+
+    def command_sync(self, d, k):
+        i = d["list"]
+        l = get_list(self.folder, i, k)
+        if l is None:
+            raise ValueError
+        kind, path = list_kind(self.folder, i), "/list/%s%s.json" % (k["list_key"] + "/" if i in PERSONAL else "", i)
+        if d["action"] == "on":
+            if not export_list(kind, l):  # they refuse an empty list
+                raise programs.UserError("There is nothing on this list yet.")
+            names = {x["id"]: x["name"] for x in shared_lists(self.folder)}
+            programs.sync(self.folder, kind, path, names.get(i, "My list"), k["name"], d)
+        elif d["action"] == "off":
+            programs.stop_sync(self.folder, kind, path)
+        else:
+            raise ValueError
+        self.json(programs.synced(self.folder))
 
     def command_programs(self, d, k):
         self.json(programs.connect(self.folder, d))

@@ -8,7 +8,7 @@ A self-hosted page with film and series lists, ranked by IMDb ratings, that Rada
 - Your own top lists by genre and years, in the order you choose.
 - Search by people, genre, years, rating, runtime, language and country in any combination. A search can be saved as a list that keeps itself up to date.
 - Sign-in with several users. Everyone has their own list.
-- Optional connection to Radarr and Sonarr: see what is already in the library and add titles with one click.
+- Optional connection to Radarr and Sonarr: see what is already in the library and add titles with one click, or keep whole lists in sync.
 - Users can request titles. The administrator approves or declines them.
 - Titles added from the page are tagged with the name of the user in Radarr and Sonarr.
 - Optional collections in Jellyfin, on one or more servers: each list becomes a collection with the titles you already have.
@@ -72,7 +72,10 @@ The page is then on port 80. Run the same script from a newer copy to upgrade.
 ## Radarr and Sonarr
 
 - **To add titles from the page:** Settings, Radarr and Sonarr. Enter the address and the API key of each program.
-- **To import a list automatically:** open a list, click Export list and copy its address. In Radarr use *StevenLu Custom*, in Sonarr use *Custom List*.
+- **To keep a list in sync:** open a list and click Sync with Radarr (or Sonarr for series). Choose the quality profile and folder. The window says how many titles will be added. CatalogARR then makes an import list in that program, which reads the list by itself, Radarr once a day and Sonarr every 6 hours. The same button stops it; titles already added stay.
+- **To do the same by hand:** click Export list and copy the address. In Radarr use *StevenLu Custom*, in Sonarr use *Custom List*.
+
+The button refuses to work while Clean Library Level is turned on in Radarr or Sonarr, because they would then remove everything that is on no list.
 
 List addresses work without signing in, because Radarr and Sonarr have to read them. The address of a personal list contains a secret key, so do not share it.
 
