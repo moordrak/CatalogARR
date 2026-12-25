@@ -42,6 +42,7 @@ h1 { font-size: 28px; font-weight: 650; letter-spacing: -.01em; }
 .btn.primary { background: var(--accent); border-color: transparent; color: var(--on-accent); font-weight: 650; }
 .btn.primary:hover { background: #ffc873; }
 #filters { display: grid; grid-template-columns: 2fr 1.2fr 1fr 1fr; gap: 14px; padding: 14px 18px 18px; }
+#filters:has(#library-label:not([hidden])) { grid-template-columns: 2fr 1.2fr 1fr 1fr 1.2fr; }
 #filters label { display: grid; gap: 5px; font-size: 13px; color: var(--muted); min-width: 0; }
 input, select { background: rgba(0, 0, 0, .32); border: 1px solid var(--line); border-radius: 11px; padding: 8px 12px; width: 100%; min-width: 0; font-size: 15px; color: var(--text); height: 40px; }
 option { background: #1a1c26; }
@@ -114,7 +115,8 @@ body:has(dialog[open]) { overflow: hidden; }
   .text dl { grid-template-columns: 1fr; gap: 0; } .text dd { margin-bottom: 8px; }
   .frame { width: calc(100% - 28px); margin: 14px auto; grid-template-columns: minmax(0, 1fr); gap: 16px; }
   aside { position: static; }
-  #filters, #export { grid-template-columns: 1fr 1fr; }
+  #filters, #filters:has(#library-label:not([hidden])), #export { grid-template-columns: 1fr 1fr; }
+  #filters:has(#library-label:not([hidden])) label:first-child { grid-column: 1 / -1; }
   #export label { grid-column: 1 / -1; }
   nav { grid-template-columns: 1fr 1fr; } nav section:nth-child(n + 3) { grid-column: 1 / -1; } nav section:nth-child(3) { grid-template-columns: 1fr 1fr; } nav section:nth-child(3) h2 { grid-column: 1 / -1; } nav button { padding: 9px 10px; } nav h2 { padding: 0 10px 4px; }
   .own-list { grid-template-columns: 1fr 1fr; } .own-list label:first-child, .own-list .btn { grid-column: 1 / -1; }

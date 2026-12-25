@@ -52,8 +52,8 @@ function save(add, remove) {
 function toast(t) { $("toast").textContent = t; $("toast").classList.add("visible"); clearTimeout(toast.t); toast.t = setTimeout(() => $("toast").classList.remove("visible"), 2600); }
 
 function visibleTitles() {
-  const t = $("search").value.trim().toLowerCase(), z = $("genre").value, from = +$("from").value || 0, o = +$("rating").value;
-  return titlesIn(current).filter(f => f.title.toLowerCase().includes(t) && (!z || genres(f).includes(z)) && (f.year || 9999) >= from && (!o || (f.rating || 0) >= o));
+  const t = $("search").value.trim().toLowerCase(), z = $("genre").value, from = +$("from").value || 0, o = +$("rating").value, l = $("library-label").hidden ? "" : $("in-library").value;
+  return titlesIn(current).filter(f => f.title.toLowerCase().includes(t) && (!z || genres(f).includes(z)) && (f.year || 9999) >= from && (!o || (f.rating || 0) >= o) && (!l || inLibrary(f) === (l === "yes")));
 }
 // Lists by menu section, in the saved order; one that is not in it goes after its usual predecessor.
 function menuOrder() {
@@ -111,10 +111,17 @@ const detailsFor = async f => {
   return m;
 };
 const programFor = f => kindOf(f) === "series" ? "sonarr" : "radarr";
+// the state of a title in Radarr or Sonarr; nothing when it is not there
+const libraryState = f => {
+  const p = programFor(f), t = library[p]?.titles;
+  return t && (t[f.id] || (f.tvdb && p === "sonarr" && t[f.tvdb]));
+};
+const libraryKnown = () => { const p = library[R().program.toLowerCase()]; return !!p && !p.error; };
+const inLibrary = f => ["have", "partial"].includes(libraryState(f));  // something is already downloaded
 function addButton(f) {
   const p = programFor(f), name = p === "sonarr" ? "Sonarr" : "Radarr";
   if (!library[p] || library[p].error) return [];
-  const s = library[p].titles[f.id] || (f.tvdb && p === "sonarr" && library[p].titles[f.tvdb]);
+  const s = libraryState(f);
   if (s) return [el("span", { className: "status " + s, textContent: STATES[s] || `In ${name}` })];
   if (!me.canAdd) return requestButton(f);
   const b = el("button", { type: "button", className: "to-program", textContent: `Add to ${name}`, ariaLabel: `Add to ${name}: ${f.title}`, onclick: async () => {
@@ -158,6 +165,7 @@ const addSpot = f => { const m = el("div", { className: "add-spot" }, ...addButt
 async function fetchLibrary() {
   try { const r = await api("library", { cache: "no-cache" }); if (!r.ok) throw 0; library = await r.json(); } catch { return; }
   document.querySelectorAll("[data-add]").forEach(m => { const f = all.get(m.dataset.add) || selected.get(m.dataset.add); if (f) m.replaceChildren(...addButton(f)); });
+  if (LISTS[current].kind) { const was = $("library-label").hidden; $("library-label").hidden = !libraryKnown(); if (was !== $("library-label").hidden || $("in-library").value) render(); }
   const g = Object.values(library).find(z => z.error); if (g) toast(g.error);
 }
 function programForm(id, s) {
@@ -317,6 +325,7 @@ function render() {
     $("grid").replaceChildren(requests.length ? el("div", { className: "requests" }, ...requests.map(requestRow)) : el("p", { className: "empty glass muted", textContent: me.admin ? "No requests are waiting." : "You have no requests." }));
     return renderMenu();
   }
+  $("library-label").hidden = !libraryKnown();  // only with a connected program
   const v = visibleTitles();
   $("title").textContent = LISTS[current].name; $("description").textContent = !selecting ? LISTS[current].description : isMine(current) ? "Click a poster to remove it from the list. When you are finished, click Done." : "Click a poster to add it to your list or remove it. When you are finished, click Done.";
   if (LISTS[current].source) $("description").append(" ", el("a", { href: LISTS[current].source, target: "_blank", rel: "noopener", textContent: "Open source" }));
