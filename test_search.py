@@ -72,6 +72,19 @@ class Search(unittest.TestCase):
         self.assertEqual([("tt%07d" % i in asked[0]) for i in (1, 2, 3, 7)], [True, False, True, False])
         self.assertEqual(search.ask(self.folder, "SELECT id, languages, countries FROM origins"), [(1, "|English|", "|Canada|United States|"), (2, "|French|", ""), (3, "", ""), (7, "", "")])
 
+    def test_origins_with_a_broken_connection(self):
+        make(self.folder); calls = []
+        def answer(q):
+            calls.append(q)
+            if len(calls) == 1:
+                raise search.http.client.IncompleteRead(b"x")
+            return []
+        with mock.patch.object(refresh, "wikidata", answer), mock.patch.object(search.time, "sleep"), mock.patch("builtins.print"):
+            search.fill_origins(self.folder, part=1)
+            self.assertEqual((len(calls), len(search.ask(self.folder, "SELECT id FROM origins"))), (4, 3))
+            search.fill_origins(self.folder, part=1)  # the next day only what is missing
+        self.assertEqual((len(calls), len(search.ask(self.folder, "SELECT id FROM origins"))), (5, 4))
+
     def test_choices(self):
         make(self.folder); origins(self.folder, *((i, "|English|French|" if i < 5 else "|English|", "|France|", 0) for i in range(5)), (9, "|French|", "", 0), (10, "|Rare|", "", 0))
         self.assertEqual(search.choices(self.folder), {"languages": ["English", "French"], "countries": ["France"]})

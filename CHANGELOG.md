@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A button on each list that keeps it in sync with Radarr or Sonarr. It makes the import list there, and removes it again.
+- A broken connection no longer ends the download of languages and countries for the day.
 
 ## v1.5.0
 

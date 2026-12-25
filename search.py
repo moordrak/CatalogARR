@@ -1,6 +1,6 @@
 """Search in all films and series: a small database made once a week from the IMDb datasets, and the languages and countries from Wikidata.
 The big files are read while they download and never saved; only films and series with enough votes stay."""
-import functools, gzip, os, re, sqlite3, sys, time, unicodedata
+import functools, gzip, http.client, os, re, sqlite3, sys, time, unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import refresh
@@ -93,14 +93,23 @@ def fill_origins(folder, limit=1800, part=400):
         d.commit()
         known = {i for i, in d.execute("SELECT id FROM origins WHERE languages != '' OR countries != '' OR asked > ?", (time.time() - ASK_AGAIN,))}
         needed = [i for i, in ask(folder, "SELECT id FROM titles WHERE votes >= ? ORDER BY votes DESC", USUAL_VOTES) if i not in known]
+        failed = 0
         for n in range(0, len(needed), part):
-            if time.monotonic() > end:
+            if time.monotonic() > end or failed == 5:
                 break
             l = needed[n:n + part]
             found = {i: (set(), set()) for i in l}
             label = "?%s rdfs:label ?%s . FILTER(LANG(?%s) = 'en')"
-            for b in refresh.wikidata("SELECT DISTINCT ?i ?language ?country WHERE { VALUES ?i { %s } ?x wdt:P345 ?i . { ?x wdt:P364 ?l . %s } UNION { ?x wdt:P495 ?c . %s } }" % (
-                    " ".join('"tt%07d"' % i for i in l), label % ("l", "language", "language"), label % ("c", "country", "country"))):
+            try:
+                answer = refresh.wikidata("SELECT DISTINCT ?i ?language ?country WHERE { VALUES ?i { %s } ?x wdt:P345 ?i . { ?x wdt:P364 ?l . %s } UNION { ?x wdt:P495 ?c . %s } }" % (
+                    " ".join('"tt%07d"' % i for i in l), label % ("l", "language", "language"), label % ("c", "country", "country")))
+            except (OSError, ValueError, http.client.HTTPException) as e:  # a broken connection; this part goes the next day
+                failed += 1
+                print("Wikidata:", type(e).__name__, e, flush=True)
+                time.sleep(30)
+                continue
+            failed = 0
+            for b in answer:
                 languages, countries = found[int(b["i"]["value"][2:])]
                 if "language" in b and (name := refresh.language(b["language"]["value"])) != "no linguistic content":
                     languages.add(name)
@@ -110,7 +119,8 @@ def fill_origins(folder, limit=1800, part=400):
             d.executemany("INSERT OR REPLACE INTO origins VALUES (?, ?, ?, ?)", [(i, joined(a), joined(b), int(time.time())) for i, (a, b) in found.items()])
             d.commit()
             time.sleep(5)
-        print("origins:", d.execute("SELECT COUNT(*) FROM origins").fetchone()[0], "missing:", max(0, len(needed) - n - part) if needed else 0, flush=True)
+        done = {i for i, in d.execute("SELECT id FROM origins")}
+        print("origins:", len(done), "missing:", sum(i not in done for i in needed), flush=True)
 
 
 def ask(folder, query, *values):
