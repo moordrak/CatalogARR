@@ -25,18 +25,18 @@ jobs:
       - name: Build and try the container
         run: |
           exec > >(tee log) 2>&1
-          trap 'docker logs t || true; sleep 1; echo "::error::$(tail -n 15 log | tr "\n" "~" | sed "s/~/%0A/g")"' ERR
+          trap 'docker logs trial || true; sleep 1; echo "::error::$(tail -n 15 log | tr "\n" "~" | sed "s/~/%0A/g")"' ERR
           set -x
           docker compose config -q
           docker build -t catalogarr:test .
-          docker run -d --name t -p 8080:8080 -v t:/data catalogarr:test
+          docker run -d --name trial -p 8080:8080 -v trial:/data catalogarr:test
           for i in $(seq 30); do curl -fs http://127.0.0.1:8080/session && break; sleep 1; done
           curl -fs http://127.0.0.1:8080/ | grep -q CatalogARR
-          for i in $(seq 180); do docker exec t test -s /data/titles.json && break; sleep 2; done
-          docker logs t
+          for i in $(seq 180); do docker exec trial test -s /data/titles.json && break; sleep 2; done
+          docker logs trial
           curl -fs http://127.0.0.1:8080/list/top.json | python3 -c "import json, sys; n = len(json.load(sys.stdin)); print(n, 'films'); assert n == 250"
-          docker restart t && sleep 3 && curl -fs http://127.0.0.1:8080/list/series-top.json | python3 -c "import json, sys; assert len(json.load(sys.stdin)) > 200"
-          time docker stop t
+          docker restart trial && sleep 3 && curl -fs http://127.0.0.1:8080/list/series-top.json | python3 -c "import json, sys; assert len(json.load(sys.stdin)) > 200"
+          time docker stop trial
   publish:
     needs: [check, container]
     if: github.event_name == 'push'
