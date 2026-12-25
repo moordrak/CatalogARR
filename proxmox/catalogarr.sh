@@ -152,11 +152,11 @@ summary() {
 }
 
 create() {
-  local t file
+  local t file arch; arch=$(dpkg --print-architecture)
   msg_info "Looking for the Debian 13 template"
   pveam update >>"$LOG" 2>&1 || true
-  t=$(pveam available --section system 2>>"$LOG" | awk '$2 ~ /^debian-13-standard_/ {print $2}' | sort -V | tail -n 1)
-  file=$(pveam list "$TSTORE" 2>>"$LOG" | awk '$1 ~ /debian-13-standard_/ {print $1}' | sort -V | tail -n 1)
+  t=$(pveam available --section system 2>>"$LOG" | awk -v a="_$arch.tar" '$2 ~ /^debian-13-standard_/ && index($2, a) {print $2}' | sort -V | tail -n 1)
+  file=$(pveam list "$TSTORE" 2>>"$LOG" | awk -v a="_$arch.tar" '$1 ~ /debian-13-standard_/ && index($1, a) {print $1}' | sort -V | tail -n 1)
   if [[ -n $t && $file != *"/$t" ]]; then
     msg_info "Downloading $t"
     pveam download "$TSTORE" "$t" >>"$LOG" 2>&1 || die "The Debian template could not be downloaded."
@@ -171,7 +171,7 @@ create() {
   [[ -n $NS ]] && args+=(--nameserver "$NS")
   msg_info "Creating container $CTID"
   pct create "$CTID" "$file" --hostname "$HN" --cores "$CPU" --memory "$RAM" --swap 256 --rootfs "$STORE:$DISK" --net0 "$net" \
-    --unprivileged 1 --features nesting=1 --onboot "$ONBOOT" --ostype debian --timezone host --tags catalogarr \
+    --arch "$arch" --unprivileged 1 --features nesting=1 --onboot "$ONBOOT" --ostype debian --timezone host --tags catalogarr \
     --description "CatalogARR: https://github.com/$REPO" "${args[@]}" >>"$LOG" 2>&1 || die "The container could not be created: $(tail -n 1 "$LOG")"
   CREATED=$CTID
   msg_ok "Container $CTID created"
