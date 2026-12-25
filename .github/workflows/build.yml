@@ -35,7 +35,9 @@ jobs:
           for i in $(seq 180); do docker exec trial test -s /data/titles.json && break; sleep 2; done
           docker logs trial
           curl -fs http://127.0.0.1:8080/list/top.json | python3 -c "import json, sys; n = len(json.load(sys.stdin)); print(n, 'films'); assert n == 250"
-          docker restart trial && sleep 3 && curl -fs http://127.0.0.1:8080/list/series-top.json | python3 -c "import json, sys; assert len(json.load(sys.stdin)) > 200"
+          for i in $(seq 90); do docker logs trial 2>&1 | grep -q critics && break; sleep 2; done  # series are exported once their TVDB ids are known
+          curl -fs http://127.0.0.1:8080/list/series-top.json | python3 -c "import json, sys; assert len(json.load(sys.stdin)) > 200"
+          docker restart trial && sleep 3 && curl -fs http://127.0.0.1:8080/session
           time docker stop trial
   publish:
     needs: [check, container]
