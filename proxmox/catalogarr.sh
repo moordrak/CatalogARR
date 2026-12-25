@@ -146,7 +146,9 @@ settings() {
   pick_storage TSTORE vztmpl "Template storage"
 }
 summary() {
-  local s="  Container ID   $CTID\n  Hostname       $HN\n  CPU, memory    $CPU, $RAM MB\n  Disk           $DISK GB on $STORE\n  Network        $BRG${VLAN:+, VLAN $VLAN}\n  IP address     $NET${GATE:+, gateway $GATE}\n  Start at boot  $([[ $ONBOOT == 1 ]] && echo yes || echo no)"
+  local s boot=no
+  if [[ $ONBOOT == 1 ]]; then boot=yes; fi
+  s="  Container ID   $CTID\n  Hostname       $HN\n  CPU, memory    $CPU, $RAM MB\n  Disk           $DISK GB on $STORE\n  Network        $BRG${VLAN:+, VLAN $VLAN}\n  IP address     $NET${GATE:+, gateway $GATE}\n  Start at boot  $boot"
   if [[ -t 0 && -z ${mode:-} ]]; then box --title "Ready to create" --yes-button "Create" --no-button "Cancel" --yesno "$s" 15 62 || cancelled; fi
   echo -e "$s\n"
 }
