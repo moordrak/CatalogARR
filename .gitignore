@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+*.novo
+filmovi.json
+detalji.json
+veze.json
+moja*.json
+postavke.json
+programi.json
+korisnici.json
+prijave.json
+zahtjevi.json

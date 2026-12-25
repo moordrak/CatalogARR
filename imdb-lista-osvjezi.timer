@@ -1,0 +1,10 @@
+[Unit]
+Description=CatalogARR: jednom dnevno
+
+[Timer]
+OnCalendar=*-*-* 15:30
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

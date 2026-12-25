@@ -1,0 +1,16 @@
+[Unit]
+Description=CatalogARR: osvježavanje filmova
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=imdblista
+Environment=PYTHONUTF8=1
+ExecStart=/usr/bin/python3 -B /opt/imdb-lista/osvjezi.py /var/lib/imdb-lista
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/imdb-lista
+ProtectHome=yes
+PrivateTmp=yes
+TimeoutStartSec=15min
