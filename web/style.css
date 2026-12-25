@@ -188,3 +188,13 @@ body:has(dialog[open]) { overflow: hidden; }
 .request img { width: 54px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 8px; background: var(--glass2); } .request .buttons { display: flex; gap: 8px; }
 .request-title { padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 620; text-align: left; cursor: pointer; overflow-wrap: anywhere; } .request-title:hover { text-decoration: underline; }
 @media (max-width: 620px) { .request { grid-template-columns: 54px 1fr; } .request .buttons { grid-column: 1 / -1; } }
+
+#search-panel { display: grid; gap: 14px; padding: 16px 18px 18px; } #search-panel label { display: grid; gap: 5px; font-size: 13px; color: var(--muted); min-width: 0; }
+#person-results { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; } #person-results:empty { display: none; } #person-results > p { grid-column: 1 / -1; }
+.person { display: grid; gap: 3px; align-content: start; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--glass2); text-align: left; cursor: pointer; overflow-wrap: anywhere; } .person:hover { background: rgba(70, 72, 90, .7); }
+#person-chosen { display: flex; align-items: center; gap: 14px; } #person-chosen strong { font-size: 17px; }
+#search-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 12px 14px; align-items: end; } #search-form .btn, #save-search .btn { height: 40px; }
+#save-search { display: grid; grid-template-columns: minmax(0, 1fr) 150px auto; gap: 12px 14px; align-items: end; padding-top: 14px; border-top: 1px solid var(--line2); }
+#filters.short label:not(:first-child, #library-label) { display: none; } #filters.short, #filters.short:has(#library-label:not([hidden])) { grid-template-columns: 3fr 1fr; }
+.own-list p { grid-column: 1 / span 4; align-self: center; } .own-list label:has([name=sort]) { grid-column: span 2; }
+@media (max-width: 860px) { #search-form { grid-template-columns: 1fr 1fr; } #save-search { grid-template-columns: 1fr 1fr; } #save-search label:first-child { grid-column: 1 / -1; } .own-list p { grid-column: 1 / -1; } }

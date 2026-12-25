@@ -1,12 +1,13 @@
 """CatalogARR: the page, the selection of each user, and list export in the form Radarr and Sonarr read. The connection to them is in programs.py, collections in Jellyfin are in jellyfin.py."""
-import functools, html, itertools, json, os, re, sys, threading, unicodedata, urllib.parse
+import functools, html, itertools, json, os, re, sys, threading, time, unicodedata, urllib.parse
 from http.cookies import CookieError, SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-import jellyfin, programs, title_requests, users
+import jellyfin, programs, search, title_requests, users
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 LOCK = threading.Lock()
 TOP, MIN_COUNT, MAX_COUNT = 250, 10, 1000
+MAX_LISTS = 50
 PREFIX = {"film": "", "series": "series-"}
 CRITICS = {"sight-and-sound", "metacritic", "rotten-tomatoes", "afi"}
 NAMES = {"popular": "Popular", "upcoming": "Coming to cinemas", "series-popular": "Popular", "series-upcoming": "Coming to TV",
@@ -46,9 +47,9 @@ def whole(v, low, high):
 
 
 def clean_settings(d, old):
-    """Returns clean settings. The id of a list is part of the address Radarr or Sonarr reads, so it and the kind never change after creation."""
-    kinds = {l["id"]: l["kind"] for l in old["lists"]}
-    if not isinstance(d["lists"], list) or len(d["lists"]) > 20:
+    """Returns clean settings. The id of a list is part of the address Radarr or Sonarr reads, so it, the kind and the search never change after creation."""
+    before = {l["id"]: l for l in old["lists"]}
+    if not isinstance(d["lists"], list) or len(d["lists"]) > MAX_LISTS:
         raise ValueError
     new = []
     for l in d["lists"]:
@@ -56,10 +57,16 @@ def clean_settings(d, old):
         year_from, year_to = (whole(l[k], 1900, 2100) if l.get(k) else None for k in ("from", "to"))
         if not 0 < len(name) <= 40 or not re.fullmatch(r"[A-Za-z-]{0,20}", genre) or (year_from and year_to and year_from > year_to):
             raise ValueError
-        kind = kinds.get(l.get("id"), l.get("kind", "film"))
+        made = before.get(l.get("id"))
+        kind = made["kind"] if made else l.get("kind", "film")
         if kind not in PREFIX:
             raise ValueError
         new.append({"id": l.get("id") or "", "kind": kind, "name": name, "count": whole(l["count"], 1, MAX_COUNT), "genre": genre, "from": year_from, "to": year_to})
+        if (made or l).get("sort"):
+            sort = l.get("sort", (made or {}).get("sort"))
+            if sort not in search.ORDERS:
+                raise ValueError
+            new[-1].update(**search.clean(made or l, kind), sort=sort)
     taken = {"settings", *BUILT_IN}
     for l in sorted(new, key=lambda l: not l["id"]):  # existing ones first, so a new one cannot take their id
         if l["id"]:
@@ -89,10 +96,17 @@ def all_lists(folder):
         v = d.get(kind, {})
         ranked = v.get("ranked", [])
         output[prefix + "top"] = ranked[:p[prefix.replace("-", "_") + "top"]]
-        output.update({l["id"]: pick(ranked, l) for l in p["lists"] if l["kind"] == kind})
+        output.update({l["id"]: pick(ranked, l) for l in p["lists"] if l["kind"] == kind and not l.get("sort")})
         output.update({prefix + k: v.get(k, []) for k in ("popular", "upcoming")})
     output.update({k: l for k, l in d.get("critics", {}).items() if k in CRITICS})
+    if saved := [l for l in p["lists"] if l.get("sort")]:
+        known = {**search.details(folder), **{f["id"]: f for l in output.values() for f in l}, **{f["id"]: f for v in PREFIX for f in d.get(v, {}).get("ranked", [])}}
+        output.update({l["id"]: [with_details(f, known) for f in search.find(folder, l)[0]] for l in saved})
     return output
+
+
+def with_details(f, known):
+    return {**f, **{k: v for k, v in known.get(f["id"], {}).items() if k in search.SHOWN and v}}
 
 
 def shared_lists(folder, partial=True):
@@ -119,7 +133,7 @@ def shared_lists(folder, partial=True):
 
 def changed(folder):
     """Differs from the last time when the lists or the settings have been saved."""
-    return [os.path.getmtime(p) if os.path.exists(p := os.path.join(folder, n)) else 0 for n in ("titles.json", "settings.json")]
+    return [os.path.getmtime(p) if os.path.exists(p := os.path.join(folder, n)) else 0 for n in ("titles.json", "settings.json", search.DB, search.DETAILS)]
 
 
 def list_kind(folder, name):
@@ -153,8 +167,8 @@ def change_list(folder, k, add, remove):
         everything = known_titles(folder) if add else {}
         selection = {f["id"]: f for f in my_list(folder, k)}
         for i in add:
-            if i in everything:
-                selection.setdefault(i, everything[i])
+            if i not in selection and (f := everything.get(i) or search.one_title(folder, i)):
+                selection[i] = f
         for i in remove:
             selection.pop(i, None)
         save(folder, users.list_file(k), list(selection.values()))
@@ -215,18 +229,38 @@ class Page(SimpleHTTPRequestHandler):
             return self.json({}, 404) if l is None else self.json(export_list(list_kind(folder, name), l))
         if path in ("/play", "/play-logo"):
             return self.play(path)
-        if path not in ("/titles.json", "/library", "/programs", "/users", "/requests", "/jellyfin"):
+        if path not in ("/titles.json", "/library", "/programs", "/users", "/requests", "/jellyfin", "/people", "/search", "/choices"):
             return super().do_GET()
         if not (k := self.allowed(path)):
             return
         if path == "/titles.json":
             d = load(folder, "titles.json", None)
             return self.json({"refreshed": d["refreshed"], "errors": d["errors"], "partial": bool(d.get("partial")), "lists": all_lists(folder), "mine": my_list(folder, k), "settings": settings(folder), "play": jellyfin.playable(folder, self.titles_of(k))}) if d else self.json({}, 503)
+        if path in ("/people", "/search", "/choices"):
+            return self.search(path, k)
         if path == "/jellyfin":
             return self.json(jellyfin.status(folder, shared_lists(folder)))
         if path == "/requests":
             return self.json(title_requests.listing(folder, k))
         self.json({"/library": programs.library, "/programs": programs.status, "/users": lambda m: [users.public(x) for x in users.load_all(m)]}[path](folder))
+
+    def search(self, path, k):
+        q = {a: b[0] for a, b in urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).items()}
+        if path == "/people":
+            l = search.people(self.folder, q.get("q", ""))
+        elif path == "/choices":
+            l = search.choices(self.folder)
+        else:
+            try:
+                d = json.loads(q["q"])
+                l = clean_settings({"top": TOP, "series_top": TOP, "lists": [{"name": "x", **d, "id": ""}]}, {"lists": []})["lists"][0]
+                titles, count = search.find(self.folder, {**l, "sort": l["sort"]})
+            except (ValueError, KeyError, TypeError, AttributeError):
+                return self.json({}, 400)
+            known = {**search.details(self.folder), **self.titles_of(k)}
+            titles = [with_details(f, known) for f in titles]
+            l = {"titles": titles, "count": count, "play": jellyfin.playable(self.folder, {f["id"]: f for f in titles})["ids"]} if os.path.exists(os.path.join(self.folder, search.DB)) else None
+        return self.json({"error": "The search data is still being downloaded from IMDb. Please try again in a few minutes."}, 503) if l is None else self.json(l)
 
     def play(self, path):
         """The button is a plain link, so the browser opens the new tab without a blocked pop-up."""
@@ -240,7 +274,7 @@ class Page(SimpleHTTPRequestHandler):
                 code, b = 404, "There is no logo."
         elif k:
             try:
-                f = self.titles_of(k)[urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)["id"][0]]
+                f = self.find_title(urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)["id"][0], k)
                 address = jellyfin.play_address(self.folder, f)
                 self.send_response(302); self.send_header("Location", address); self.send_header("Content-Length", "0")
                 return self.end_headers()
@@ -309,7 +343,11 @@ class Page(SimpleHTTPRequestHandler):
         self.json(title_requests.add(self.folder, self.find_title(d["id"], k), k))
 
     def find_title(self, i, k):
-        return self.titles_of(k)[i]
+        """A title from the lists, or one found with a search."""
+        f = self.titles_of(k).get(i) or search.one_title(self.folder, i)
+        if not f:
+            raise KeyError(i)
+        return f
 
     def command_requests(self, d, k):
         if d["action"] in ("approve", "decline"):
@@ -334,7 +372,25 @@ class Page(SimpleHTTPRequestHandler):
         pass
 
 
+def fill_searches(folder):
+    """Fetches descriptions and TVDB ids for the saved searches, after a change of the settings and after new titles have arrived."""
+    seen = None
+    while True:
+        now = changed(folder)[1:3]
+        if now != seen:
+            try:
+                l, everything = {x["id"] for x in settings(folder)["lists"] if x.get("sort")}, all_lists(folder)
+                others = {f["id"] for k, v in everything.items() if k not in l for f in v}
+                search.complete(folder, list({f["id"]: f for k in l for f in everything[k] if f["id"] not in others}.values()))
+                seen = now
+            except Exception as e:  # the thread must survive everything
+                print("Search:", type(e).__name__, e, flush=True)
+                time.sleep(600)
+        time.sleep(5)
+
+
 if __name__ == "__main__":
     F = sys.argv[1]
+    threading.Thread(target=fill_searches, args=(F,), daemon=True).start()
     threading.Thread(target=jellyfin.worker, args=(F, lambda: shared_lists(F, partial=False), lambda: changed(F)), daemon=True).start()
     ThreadingHTTPServer(("", int(sys.argv[2])), functools.partial(Page, folder=F)).serve_forever()

@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.5.0
+
+Search.
+
+- A search through all films and series on IMDb with enough votes: by actor, director, writer, producer, composer or cinematographer, genre, years, rating, votes, runtime, original language and country, in any combination.
+- A search can be saved as a list for Radarr, Sonarr and Jellyfin. New titles join it by themselves.
+- Up to 50 own lists instead of 20.
+
+The search needs data from IMDb, about 1.4 GB once a week, which is read while it downloads and takes about 130 MB when finished. After the update the search is ready in a few minutes, the languages and countries in about half an hour.
+
 ## v1.4.0
 
 Jellyfin.

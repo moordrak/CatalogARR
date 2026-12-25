@@ -6,6 +6,7 @@ A self-hosted page with film and series lists, ranked by IMDb ratings, that Rada
 
 - Top lists of films and series, popular titles, upcoming titles, and critics' lists (Sight and Sound, Metacritic, Rotten Tomatoes, AFI).
 - Your own top lists by genre and years, in the order you choose.
+- Search by people, genre, years, rating, runtime, language and country in any combination. A search can be saved as a list that keeps itself up to date.
 - Sign-in with several users. Everyone has their own list.
 - Optional connection to Radarr and Sonarr: see what is already in the library and add titles with one click.
 - Users can request titles. The administrator approves or declines them.
@@ -75,6 +76,17 @@ The page is then on port 80. Run the same script from a newer copy to upgrade.
 
 List addresses work without signing in, because Radarr and Sonarr have to read them. The address of a personal list contains a secret key, so do not share it.
 
+## Search
+
+Open Search in the menu and combine what you want: a person (actor, director, writer, producer, composer or cinematographer), genre, years, rating, votes, runtime, original language and country. The administrator can save a search as a list. It then works like any other list, with its own address and collection, and new titles join it by themselves.
+
+![Search with filters](images/search.jpg)
+
+- The search covers the films, TV films, series and miniseries that have at least 100 votes on IMDb. Titles with fewer than 1000 votes appear only when you ask for them, and have no language and country.
+- The people come from the IMDb datasets, which hold only the main people of a title, about ten actors. Small and guest roles are missing.
+- Languages and countries come from Wikidata. The first download takes about half an hour in the background, so these two filters fill up gradually.
+- Once a week CatalogARR downloads about 1.4 GB from IMDb for the search. The files are read while they download and are not saved; the finished database takes about 130 MB.
+
 ## Jellyfin collections
 
 Settings, Jellyfin collections. Add each server with its address and an API key (in Jellyfin: Dashboard, API Keys), then untick the lists you do not want.
@@ -105,7 +117,7 @@ docker exec -it catalogarr python users.py /data USERNAME
 ## Tests
 
 ```bash
-python3 -B -m unittest test_web test_programs test_users test_jellyfin test_coming test_covers
+python3 -B -m unittest test_web test_programs test_users test_jellyfin test_coming test_covers test_search
 ```
 
 ## Sources

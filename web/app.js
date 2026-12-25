@@ -21,6 +21,7 @@ const GENRES = ["Action", "Adventure", "Animation", "Biography", "Comedy", "Crim
 const STATES = { have: "In library", partial: "Partly in library" };
 let library = {}, requests = [];
 let me = null; // the signed-in user
+let person = null, found = { titles: [], count: 0 }; // the chosen person { id, name, roles } and the titles of the current search
 let LISTS = {}, data, current = "top", selecting = false, selected = new Map(), all = new Map();
 
 const el = (t, props = {}, ...children) => { const e = Object.assign(document.createElement(t), props); e.append(...children); return e; };
@@ -29,7 +30,7 @@ const genres = f => [...new Set((f.genres || []).map(z => z === "Science Fiction
 const isMine = k => k === "my-list" || k === "series-my-list";
 const kindOf = f => f.kind || LISTS[current].kind; // critics' lists contain a few series too
 const R = () => WORDS[LISTS[current].kind];
-const titlesIn = k => isMine(k) ? [...selected].filter(([, f]) => (f.kind || "film") === LISTS[k].kind).map(([id, f]) => all.get(id) || f) : data.lists[k];
+const titlesIn = k => k === "search" ? found.titles : isMine(k) ? [...selected].filter(([, f]) => (f.kind || "film") === LISTS[k].kind).map(([id, f]) => all.get(id) || f) : data.lists[k];
 const setMine = l => { selected = new Map(l.map(f => [f.id, f])); };
 // expired session: the reloaded page shows the sign-in form
 const api = async (path, o) => { const r = await fetch(path, o); if (r.status === 401 && me) location.reload(); return r; };
@@ -58,7 +59,7 @@ function visibleTitles() {
 // Lists by menu section, in the saved order; one that is not in it goes after its usual predecessor.
 function menuOrder() {
   const saved = data.settings.order;
-  return [k => LISTS[k].kind === "film" && !CRITICS[k], k => LISTS[k].kind === "series", k => CRITICS[k]].map(belongs => {
+  return [k => LISTS[k].kind === "film" && !CRITICS[k] && k !== "search", k => LISTS[k].kind === "series" && k !== "search", k => CRITICS[k]].map(belongs => {
     const usual = Object.keys(LISTS).filter(belongs), l = saved.filter(k => usual.includes(k));
     usual.forEach((k, i) => { if (!l.includes(k)) l.splice(i ? l.indexOf(usual[i - 1]) + 1 : 0, 0, k); });
     return l;
@@ -82,12 +83,12 @@ function renderOrder() {
 }
 function renderMenu() {
   const btn = k => {
-    const b = el("button", { type: "button", onclick: () => openView(k) }, LISTS[k].name, ...(k === "settings" ? [] : [el("span", { textContent: k === "requests" ? requests.length : titlesIn(k).length })]));
+    const b = el("button", { type: "button", onclick: () => openView(k) }, LISTS[k].name, ...(k === "settings" || k === "search" ? [] : [el("span", { textContent: k === "requests" ? requests.length : titlesIn(k).length })]));
     if (k === current) b.setAttribute("aria-current", "page");
     return b;
   };
   const [filmButtons, seriesButtons, critics] = menuOrder().map(l => l.map(btn));
-  $("menu").replaceChildren(el("section", {}, el("h2", { textContent: "Films" }), ...filmButtons), el("section", {}, el("h2", { textContent: "Series" }), ...seriesButtons), el("section", {}, el("h2", { textContent: "Critics" }), ...critics), el("section", {}, ...(LISTS.requests ? [btn("requests")] : []), btn("settings")));
+  $("menu").replaceChildren(el("section", {}, el("h2", { textContent: "Films" }), ...filmButtons), el("section", {}, el("h2", { textContent: "Series" }), ...seriesButtons), el("section", {}, el("h2", { textContent: "Critics" }), ...critics), el("section", {}, btn("search"), ...(LISTS.requests ? [btn("requests")] : []), btn("settings")));
 }
 const poster = f => f.poster || `https://images.metahub.space/poster/medium/${f.id}/img`;
 const day = d => new Date(d.slice(0, 10) + "T12:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
@@ -373,6 +374,7 @@ function card(f) {
 }
 function renderActions(v) {
   const g = (t, f, c = "") => el("button", { type: "button", className: "btn " + c, textContent: t, onclick: f });
+  if (current === "search" && !selecting) return $("actions").replaceChildren(...(v.length ? [g("Select", () => { selecting = true; render(); })] : []));
   const exportButton = g("Export list", () => { $("export").hidden = !$("export").hidden; }, "primary");
   const mode = t => g(t, () => { selecting = !selecting; if (selecting) $("export").hidden = true; render(); }, selecting ? "primary" : "");
   if (!selecting) return $("actions").replaceChildren(...(titlesIn(current).length ? [mode("Select"), exportButton] : []));
@@ -387,6 +389,7 @@ function renderActions(v) {
 }
 function render() {
   $("my-account").hidden = current !== "settings"; ["settings", "programs", "jellyfin", "users"].forEach(i => { $(i).hidden = current !== "settings" || !me.admin; });
+  $("search-panel").hidden = current !== "search"; $("filters").classList.toggle("short", current === "search");
   if (current === "settings") {
     $("title").textContent = LISTS.settings.name; $("description").textContent = LISTS.settings.description;
     $("filters").hidden = true; $("actions").replaceChildren(); $("grid").replaceChildren(); $("count").value = data.settings.top; $("count-series").value = data.settings.series_top; $("own-lists").replaceChildren(...data.settings.lists.map(ownList)); renderOrder();
@@ -397,26 +400,129 @@ function render() {
     $("grid").replaceChildren(requests.length ? el("div", { className: "requests" }, ...requests.map(requestRow)) : el("p", { className: "empty glass muted", textContent: me.admin ? "No requests are waiting." : "You have no requests." }));
     return renderMenu();
   }
+  if (current === "search") { $("save-search").hidden = !me.admin || selecting; }
   $("library-label").hidden = !libraryKnown();  // only with a connected program
   const v = visibleTitles();
   $("title").textContent = LISTS[current].name; $("description").textContent = !selecting ? LISTS[current].description : isMine(current) ? "Click a poster to remove it from the list. When you are finished, click Done." : "Click a poster to add it to your list or remove it. When you are finished, click Done.";
+  if (current === "search") showSearch();
   if (LISTS[current].source) $("description").append(" ", el("a", { href: LISTS[current].source, target: "_blank", rel: "noopener", textContent: "Open source" }));
   $("filters").hidden = !titlesIn(current).length;
   renderMenu(); renderActions(v);
   $("grid").replaceChildren(...(v.length ? v.map(card) : [el("p", { className: "empty glass muted", textContent:
-    titlesIn(current).length ? `No ${R().all} match the filters.` : isMine(current) ? "This list is empty. Open one of the other lists, click Select, then click the posters you want." : "This list is empty right now." })]));
+    titlesIn(current).length ? `No ${R().all} match the filters.` : current === "search" ? found.error || (found.loading ? "Searching" : `No ${R().all} match this search.`) : isMine(current) ? "This list is empty. Open one of the other lists, click Select, then click the posters you want." : "This list is empty right now." })]));
 }
 function openView(k) {
   current = k; $("filters").reset(); $("export").hidden = true; $("address").value = `${location.origin}/list/${isMine(k) ? me.listKey + "/" : ""}${k}.json`;
   if (k === "settings") { if (me.admin) { showPrograms(); fetchJellyfin(); } showAccounts(); return render(); }
   if (k === "requests") { fetchRequests(); scrollTo(0, 0); return render(); }
+  if (k === "search") { selecting = false; scrollTo(0, 0); fillChoices(); return runSearch(); }
   const missingId = R().program === "Sonarr" ? titlesIn(k).filter(f => !f.tvdb).length : 0;
   $("address-label").textContent = `List address for ${R().program}`;
   $("help").textContent = R().help + (isMine(k) ? " This address is only for your list, so do not share it." : "") + (missingId ? ` Left out of the export because they have no TVDB id: ${missingId}.` : "");
-  const z = [...new Set(titlesIn(k).flatMap(genres))].sort();
-  $("genre").replaceChildren(el("option", { value: "", textContent: "all" }), ...z.map(x => el("option", { textContent: x })));
-  scrollTo(0, 0); render(); requestAnimationFrame(() => scrollTo(0, 0));
+  fillGenres(); scrollTo(0, 0); render(); requestAnimationFrame(() => scrollTo(0, 0));
 }
+function fillGenres() {
+  const z = [...new Set(titlesIn(current).flatMap(genres))].sort();
+  $("genre").replaceChildren(el("option", { value: "", textContent: "all" }), ...z.map(x => el("option", { textContent: x })));
+}
+/* Search: a person and filters, in any combination. The server finds the titles. */
+const ORDERS = { rating: "by rating", votes: "by popularity", year: "newest first", oldest: "oldest first" };
+const ROLE_NAMES = { actor: "with", director: "directed by", writer: "written by", producer: "produced by", composer: "music by", cinematographer: "filmed by" };
+const FORM_NAMES = { movie: "without TV films", tvMovie: "TV films", tvSeries: "without miniseries", tvMiniSeries: "miniseries" };
+const searchField = n => $("search-form").elements[n];
+const years = l => l.from && l.to ? (l.from === l.to ? `${l.from}` : `${l.from} to ${l.to}`) : l.from ? `from ${l.from}` : l.to ? `up to ${l.to}` : "";
+const describeSearch = l => [l.person && `${ROLE_NAMES[l.person.role] || "with or by"} ${l.person.name}`, l.form && FORM_NAMES[l.form], l.genre, years(l), l.rating && `rating ${oneDecimal(l.rating)} or more`, l.votes && `at least ${l.votes.toLocaleString("en")} votes`,
+  (l.shortest || l.longest) && `${l.shortest && l.longest ? `${l.shortest} to ${l.longest}` : l.shortest ? `at least ${l.shortest}` : `up to ${l.longest}`} minutes`, l.language && `in ${l.language}`, l.country && `from ${l.country}`].filter(Boolean).join(", ");
+function currentSearch() {
+  const v = n => searchField(n).value, n = k => +v(k) || null;
+  return { kind: v("kind"), genre: v("genre"), from: n("from"), to: n("to"), form: v("form"), rating: n("rating"), votes: n("votes"), shortest: n("shortest"), longest: n("longest"), language: v("language"), country: v("country"), sort: v("sort"),
+    person: person && { id: person.id, name: person.name, role: v("role") } };
+}
+// a short name for the list, as long as nobody has typed another one
+function suggestedName(s) {
+  const y = s.from && s.to === s.from + 9 && !(s.from % 10) ? `${s.from}s` : years(s);
+  const parts = [s.person && s.person.name + (s.person.role && s.person.role !== "actor" ? ` (${s.person.role})` : ""), s.form === "tvMovie" ? "TV films" : s.form === "tvMiniSeries" ? "Miniseries" : "", s.language, s.country, s.genre, y, s.rating && `${s.rating}+`].filter(Boolean);
+  while (parts.length > 1 && parts.join(" ").length > 40) parts.pop();
+  return (parts.join(" ") || (s.kind === "film" ? "Films" : "Series")).slice(0, 40);
+}
+const keepFound = () => found.titles.forEach(f => all.has(f.id) || all.set(f.id, f));
+const options = (e, l, value = e.value) => { e.replaceChildren(...l.map(([value, textContent]) => el("option", { value, textContent }))); e.value = value; if (e.selectedIndex < 0) e.selectedIndex = 0; };
+function fillForms() { options(searchField("form"), [["", "all"], ...(searchField("kind").value === "film" ? ["movie", "tvMovie"] : ["tvSeries", "tvMiniSeries"]).map(k => [k, FORM_NAMES[k]])]); }
+function fillRoles() {
+  const r = searchField("role"), count = k => person.roles[k][searchField("kind").value];
+  r.parentElement.hidden = !person;
+  options(r, person ? [["", "any role"], ...Object.keys(person.roles).filter(count).map(k => [k, `${k} (${count(k)})`])] : [["", "any role"]]);
+}
+async function fillChoices() {
+  options(searchField("genre"), [["", "all"], ...GENRES.map(z => [z, z])]); fillForms();
+  const now = new Date().getFullYear(); options(searchField("decade"), [["", "any"], ...Array.from({ length: Math.floor(now / 10) - 189 }, (_, i) => Math.floor(now / 10) * 10 - i * 10).map(y => [y, `${y}s`])]);
+  try {
+    const r = await api("choices"); if (!r.ok) return; const d = await r.json();
+    for (const [n, l] of [["language", d.languages], ["country", d.countries]]) { options(searchField(n), [["", "any"], ...l.map(x => [x, x])]); searchField(n).disabled = !l.length; }
+  } catch {}
+}
+let searchNumber = 0, personNumber = 0, typing, nameTyped = false;
+async function runSearch() {
+  const s = currentSearch(), n = ++searchNumber;
+  LISTS.search.kind = s.kind; found = { ...found, titles: found.titles.filter(f => f.kind === s.kind), loading: true, error: "" }; render();
+  let d;
+  try {
+    const r = await api("search?q=" + encodeURIComponent(JSON.stringify({ ...s, count: 250 }))); d = await r.json();
+    if (!r.ok) throw r.status === 400 ? "Something in this search is not valid. Check the years, minutes and rating." : d.error;
+  } catch (e) { d = { titles: [], count: 0, error: typeof e === "string" ? e : "The search did not work, please try again." }; }
+  if (n !== searchNumber) return;
+  found = d; keepFound(); if (d.play) data.play.ids = [...new Set([...data.play.ids, ...d.play])];
+  if (current === "search") render();
+}
+function showSearch() {
+  const s = currentSearch(), t = describeSearch(s);
+  $("person-label").hidden = !!person; $("person-chosen").hidden = !person; if (person) $("person-chosen").querySelector("strong").textContent = person.name + (person.born ? ` (born ${person.born})` : "");
+  if (!nameTyped) $("search-name").value = suggestedName(s);
+  if (!selecting && !found.loading && !found.error) $("description").textContent = `${found.count.toLocaleString("en")} ${found.count === 1 && s.kind === "film" ? "film" : R().all}${t ? ": " + t : ""}.${found.count > found.titles.length ? ` The first ${found.titles.length} are shown.` : ""}`;
+  $("search-help").textContent = (person ? "IMDb names only the main people of a title, about ten actors, so small and guest roles are missing. " : "") + (s.language || s.country ? "Languages and countries come from Wikidata and are not known for every title. " : "") + (me.admin ? "A saved list keeps this whole search and gets new titles by itself. Title and Library below only filter what you see." : "");
+}
+async function searchPeople() {
+  const q = $("person-search").value.trim(), n = ++personNumber, say = t => $("person-results").replaceChildren(el("p", { className: "muted", textContent: t }));
+  if (q.length < 2) return $("person-results").replaceChildren();
+  try {
+    const r = await api("people?q=" + encodeURIComponent(q)), d = await r.json();
+    if (n !== personNumber) return;
+    if (!r.ok) return say(d.error || "The search did not work, please try again.");
+    if (!d.length) return say("Nobody was found with this name.");
+    $("person-results").replaceChildren(...d.map(p => el("button", { type: "button", className: "person", onclick: () => choosePerson(p) },
+      el("strong", { textContent: p.name + (p.born ? ` (born ${p.born})` : "") }), el("span", { className: "muted small", textContent: p.known.join(", ") }), el("span", { className: "muted small", textContent: Object.entries(p.roles).map(([k, c]) => `${k} ${c.film + c.series}`).join(", ") }))));
+  } catch { if (n === personNumber) say("The search did not work, please try again."); }
+}
+function choosePerson(p) {
+  personNumber++; person = p; $("person-results").replaceChildren(); $("person-search").value = "";
+  if (p) {
+    const main = Object.keys(p.roles)[0], c = p.roles[main];
+    if (!c[searchField("kind").value]) { searchField("kind").value = c.film ? "film" : "series"; fillForms(); }
+    fillRoles(); searchField("role").value = main;
+  } else fillRoles();
+  runSearch(); $(p ? "search-name" : "person-search").focus({ preventScroll: true });
+}
+$("person-search").oninput = () => { clearTimeout(typing); typing = setTimeout(searchPeople, 250); };
+$("person-chosen").querySelector("button").onclick = () => choosePerson(null);
+$("search-form").onsubmit = e => e.preventDefault();
+$("search-form").addEventListener("input", e => {
+  if (e.target.name === "kind") { fillForms(); fillRoles(); }
+  if (e.target.name === "decade") { searchField("from").value = e.target.value; searchField("to").value = e.target.value ? +e.target.value + 9 : ""; }
+  if (["from", "to"].includes(e.target.name)) { searchField("decade").value = +searchField("from").value % 10 === 0 && +searchField("to").value === +searchField("from").value + 9 ? searchField("from").value : ""; if (e.target.value && e.target.value.length < 4) return; }
+  clearTimeout(runSearch.t); runSearch.t = setTimeout(runSearch, e.target.tagName === "INPUT" ? 400 : 0);
+});
+$("clear-search").onclick = () => { $("search-form").reset(); $("search-count").value = 250; nameTyped = false; fillForms(); choosePerson(null); };
+$("search-name").oninput = () => { nameTyped = !!$("search-name").value; };
+$("save-search").onsubmit = async e => {
+  e.preventDefault();
+  const b = $("save-search").querySelector("button"), p = data.settings;
+  b.disabled = true;
+  try {
+    const d = await send("settings", { ...p, lists: [...p.lists, { ...currentSearch(), name: $("search-name").value, count: +$("search-count").value }] });
+    nameTyped = false; $("search-count").value = 250; await load(); openView(d.lists.at(-1).id); toast("The list has been saved");
+  } catch (x) { toast(typeof x === "string" ? x : "Not saved, please try again"); }
+  b.disabled = false;
+};
 async function downloadList() {
   let d;
   try { await queue; const r = await fetch($("address").value); if (!r.ok) throw 0; d = await r.json(); } catch { return toast("The download failed"); }
@@ -442,13 +548,13 @@ $("filters").addEventListener("input", render);
 $("filters").addEventListener("submit", e => e.preventDefault());
 async function load() {
   const r = await api("titles.json", { cache: "no-cache" }); if (!r.ok) throw r.status;
-  data = await r.json(); setMine(data.mine); all.clear(); Object.values(data.lists).flat().forEach(f => all.set(f.id, f));
+  data = await r.json(); setMine(data.mine); all.clear(); Object.values(data.lists).flat().forEach(f => all.set(f.id, f)); keepFound();
   const p = data.settings;
-  LISTS = {};
+  LISTS = { search: { kind: searchField("kind").value, name: "Search", description: "Combine any of these: a person, genre, years, rating, runtime, language, country." } };
   for (const [kind, prefix, count] of [["film", "", p.top], ["series", "series-", p.series_top]]) {
     const o = TEXTS[kind];
     LISTS[prefix + "top"] = { kind, name: "Top " + count, description: o.top, ranked: true };
-    p.lists.filter(l => l.kind === kind).forEach(l => { LISTS[l.id] = { kind, name: l.name, description: describeList(l), ranked: true }; });
+    p.lists.filter(l => l.kind === kind).forEach(l => { LISTS[l.id] = { kind, name: l.name, description: describeList(l), ranked: !l.sort || l.sort === "rating" }; });
     LISTS[prefix + "popular"] = { kind, name: o.popularName, description: o.popular };
     LISTS[prefix + "upcoming"] = { kind, name: o.upcomingName, description: o.upcoming, upcoming: true };
     LISTS[prefix + "my-list"] = { kind, name: "My list", description: "Your own selection. Other users cannot see it." };
@@ -460,6 +566,7 @@ async function load() {
 }
 function describeList(l) {
   const g = l.from && l.to ? `${l.from} to ${l.to}` : l.from ? `from ${l.from}` : l.to ? `up to ${l.to}` : "";
+  if (l.sort) { const t = describeSearch(l); return `Your search${t ? ": " + t : ""}. Ordered ${ORDERS[l.sort]}.`; }
   return `Your top list by IMDb rating${l.genre ? ", genre: " + l.genre : ""}${g ? ", years: " + g : ""}.`;
 }
 function ownList(l = {}) {
@@ -470,12 +577,16 @@ function ownList(l = {}) {
     ...GENRES.map(z => el("option", { value: z, textContent: z })));
   genre.value = l.genre || "";
   // the film ranking has no documentaries
-  const syncDocumentary = () => { const o = genre.querySelector("[value=Documentary]"); o.hidden = o.disabled = kind.value === "film"; if (o.disabled && o.selected) genre.value = ""; };
+  const syncDocumentary = () => { const o = genre.querySelector("[value=Documentary]"); o.hidden = o.disabled = kind.value === "film" && !l.sort; if (o.disabled && o.selected) genre.value = ""; };
   kind.onchange = syncDocumentary; syncDocumentary();
   const r = el("div", { className: "own-list" }, field("Name", el("input", { name: "name", required: true, maxLength: 40, placeholder: "e.g. Top 100 horror", value: l.name || "" })),
     field("Type", kind), field("Number", el("input", { name: "count", type: "number", min: 1, max: 1000, required: true, value: l.count || 100 })), field("Genre", genre), field("From year", year("from", l.from)), field("To year", year("to", l.to)),
     el("button", { type: "button", className: "btn", textContent: "Remove", onclick: () => r.remove() }));
   r.dataset.id = l.id || "";
+  if (l.sort) {
+    const sort = el("select", { name: "sort" }, ...Object.entries(ORDERS).map(([value, textContent]) => el("option", { value, textContent }))); sort.value = l.sort;
+    r.append(el("p", { className: "muted small", textContent: describeSearch({ ...l, genre: "", from: null, to: null }) || "All titles" }), field("Order", sort));
+  }
   return r;
 }
 $("add-list").onclick = () => { const r = ownList(); $("own-lists").append(r); r.querySelector("input").focus(); };
@@ -483,7 +594,7 @@ $("settings").addEventListener("submit", async e => {
   e.preventDefault();
   const lists = [...document.querySelectorAll(".own-list")].map(r => {
     const v = k => r.querySelector(`[name=${k}]`).value;
-    return { id: r.dataset.id, name: v("name"), kind: v("kind"), count: +v("count"), genre: v("genre"), from: +v("from") || null, to: +v("to") || null };
+    return { id: r.dataset.id, name: v("name"), kind: v("kind"), count: +v("count"), genre: v("genre"), from: +v("from") || null, to: +v("to") || null, ...(r.querySelector("[name=sort]") ? { sort: v("sort") } : {}) };
   });
   if (lists.some(l => l.from && l.to && l.from > l.to)) return toast("From year must not be later than To year");
   try {

@@ -4,6 +4,7 @@
 (
   while :; do
     { [ -n "$(find /data/titles.json -mmin -1200 2>/dev/null)" ] && ! grep -q '"partial": true' /data/titles.json; } || python /app/refresh.py /data || echo "The lists were not refreshed, trying again in an hour."
+    python /app/search.py /data || echo "The search data was not downloaded, trying again tomorrow."  # new files once a week
     sleep 3600
   done
 ) &

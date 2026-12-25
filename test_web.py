@@ -77,7 +77,7 @@ class Test(unittest.TestCase):
         p["lists"][0].update(name="New name", kind="series")  # the address and the kind stay the same
         self.assertEqual([(l["id"], l["kind"]) for l in self.ask("/settings", p)[1]["lists"]], [("top-100-zesci-horror", "film"), ("top-2", "series")])
         ok = {"name": "A", "count": 10}
-        for bad in ({"top": 9}, {"top": 1001}, {"top": "300"}, {"top": True}, {"lists": None}, {"lists": [ok] * 21}, {"lists": [{**ok, "name": " "}]}, {"lists": [{**ok, "count": 0}]},
+        for bad in ({"top": 9}, {"top": 1001}, {"top": "300"}, {"top": True}, {"lists": None}, {"lists": [ok] * 51}, {"lists": [{**ok, "name": " "}]}, {"lists": [{**ok, "count": 0}]},
                      {"lists": [{**ok, "id": "my-list"}]}, {"lists": [{**ok, "id": "../x"}]}, {"lists": [{**ok, "from": 2000, "to": 1990}]}, {"lists": ["x"]}, {"series_top": 5}, {"lists": [{**ok, "kind": "x"}]}, {"lists": [{**ok, "id": "series-top"}]}):
             self.assertEqual(self.ask("/settings", {"top": 250, "series_top": 250, "lists": [], **bad})[0], 400, bad)
         self.assertEqual(self.ask("/settings", {})[0], 400)

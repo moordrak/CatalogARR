@@ -8,9 +8,11 @@ Type=oneshot
 User=catalogarr
 Environment=PYTHONUTF8=1
 ExecStart=/usr/bin/python3 -B /opt/catalogarr/refresh.py /var/lib/catalogarr
+# the data for the search: the big files once a week, languages and countries of new titles every day
+ExecStart=/usr/bin/python3 -B /opt/catalogarr/search.py /var/lib/catalogarr
 NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths=/var/lib/catalogarr
 ProtectHome=yes
 PrivateTmp=yes
-TimeoutStartSec=15min
+TimeoutStartSec=90min

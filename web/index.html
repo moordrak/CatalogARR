@@ -25,7 +25,7 @@
       <div class="main-row"><label for="count">Number of films in the main top list</label><input id="count" type="number" min="10" max="1000" required></div>
       <div class="main-row"><label for="count-series">Number of series in the main top list</label><input id="count-series" type="number" min="10" max="1000" required></div>
       <h2>My top lists</h2>
-      <p class="muted small">Each one gets its own entry on the left and its own address, films for Radarr, series for Sonarr. Genre and years are optional.</p>
+      <p class="muted small">Each one gets its own entry on the left and its own address, films for Radarr, series for Sonarr. Genre and years are optional. For lists by people, languages, countries, ratings and more, open Search in the menu.</p>
       <div id="own-lists"></div>
       <div><button type="button" class="btn" id="add-list">Add a top list</button></div>
       <p class="muted small">Up to 1000 titles per list. The type cannot be changed after saving. If Radarr or Sonarr reads a list, a higher number means it can add more titles.</p>
@@ -64,6 +64,30 @@
     <section id="my-account" class="glass" hidden>
       <h2>Your account</h2>
       <form id="password-form"></form>
+    </section>
+    <section id="search-panel" class="glass" hidden>
+      <label id="person-label">Person<input id="person-search" type="search" placeholder="Actor, director, writer, composer… e.g. Tom Hanks" autocomplete="off" spellcheck="false" maxlength="100"></label>
+      <div id="person-chosen" hidden><strong></strong><button type="button" class="btn">Remove</button></div>
+      <div id="person-results" aria-live="polite"></div>
+      <form id="search-form">
+        <label hidden>Role<select name="role"></select></label>
+        <label>Type<select name="kind"><option value="film">films</option><option value="series">series</option></select></label>
+        <label>Kind<select name="form"></select></label>
+        <label>Genre<select name="genre"></select></label>
+        <label>Decade<select name="decade"></select></label>
+        <label>From year<input name="from" type="number" min="1900" max="2100" placeholder="any"></label>
+        <label>To year<input name="to" type="number" min="1900" max="2100" placeholder="any"></label>
+        <label>Minimum rating<input name="rating" type="number" min="1" max="10" step="0.1" placeholder="any"></label>
+        <label>Fewest votes<select name="votes"><option value="100">100</option><option value="" selected>1,000</option><option value="5000">5,000</option><option value="10000">10,000</option><option value="25000">25,000</option><option value="50000">50,000</option><option value="100000">100,000</option><option value="500000">500,000</option></select></label>
+        <label>Shortest, minutes<input name="shortest" type="number" min="1" max="10000" placeholder="any"></label>
+        <label>Longest, minutes<input name="longest" type="number" min="1" max="10000" placeholder="any"></label>
+        <label>Original language<select name="language"></select></label>
+        <label>Country<select name="country"></select></label>
+        <label>Order<select name="sort"><option value="rating">by rating</option><option value="votes">by popularity</option><option value="year">newest first</option><option value="oldest">oldest first</option></select></label>
+        <button type="button" class="btn" id="clear-search">Clear all</button>
+      </form>
+      <form id="save-search"><label>Name of the list<input id="search-name" required maxlength="40"></label><label>Number of titles<input id="search-count" type="number" min="1" max="1000" value="250" required></label><button class="btn primary">Save as list</button></form>
+      <p id="search-help" class="muted small"></p>
     </section>
     <form id="filters" class="glass">
       <label>Title<input id="search" type="search" placeholder="Search" autocomplete="off"></label>
