@@ -1,0 +1,6 @@
+*
+!*.py
+!critics.json
+!web
+!docker/start.sh
+test_*.py

@@ -1,0 +1,12 @@
+services:
+  catalogarr:
+    image: ghcr.io/moordrak/catalogarr:latest
+    container_name: catalogarr
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - catalogarr:/data
+
+volumes:
+  catalogarr:

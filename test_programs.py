@@ -1,0 +1,172 @@
+import functools, json, os, tempfile, threading, unittest, urllib.error, urllib.parse, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import programs, users, web
+
+KEY = "testkey"
+
+
+class Fake(BaseHTTPRequestHandler):
+    """Radarr or Sonarr in memory."""
+    def reply(self, d, code=200):
+        b = d if isinstance(d, bytes) else json.dumps(d).encode()
+        self.send_response(code)
+        if code == 302:
+            self.send_header("Location", self.server.redirect_to)
+        self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+
+    def do_GET(self):
+        s = self.server; u = urllib.parse.urlsplit(self.path); q = dict(urllib.parse.parse_qsl(u.query)); path = u.path.replace("/api/v3/", "")
+        s.keys.append(self.headers.get("X-Api-Key"))
+        if s.redirect_to:
+            return self.reply({}, 302)
+        if s.html:
+            return self.reply(b"<html>")
+        if self.headers.get("X-Api-Key") != KEY:
+            return self.reply({}, 401)
+        if path == "movie/lookup/imdb":
+            return self.reply(next((m for m in s.items if m.get("imdbId") == q["imdbId"]), {"title": "F", "tmdbId": 7, "imdbId": q["imdbId"], "path": "/wrong"}) if q["imdbId"] != "tt2" else {"message": "x"}, 200 if q["imdbId"] != "tt2" else 404)
+        if path == "series/lookup":
+            return self.reply([{"title": "wrong", "tvdbId": 1}, {"title": "S", "tvdbId": 55, "imdbId": "tt5"}])
+        self.reply({"system/status": {"appName": s.name, "version": "9"}, "qualityprofile": [{"id": 1, "name": "HD"}, {"id": 4, "name": "4K"}], "rootfolder": s.folders, "tag": s.tags, "movie": s.items, "series": s.items}[path])
+
+    def do_POST(self):
+        d = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.server.refuse:
+            return self.reply([{"errorMessage": "No space"}], 400)
+        if self.path.endswith("/tag"):
+            self.server.tags.append({**d, "id": 20 + len(self.server.tags)}); return self.reply(self.server.tags[-1], 201)
+        self.server.added.append(d); self.reply({**d, "id": 9}, 201)
+
+    def log_message(self, *a):
+        pass
+
+
+class Test(unittest.TestCase):
+    def serve(self, h, **k):
+        s = ThreadingHTTPServer(("127.0.0.1", 0), h); s.__dict__.update(k)
+        threading.Thread(target=s.serve_forever, kwargs={"poll_interval": .02}, daemon=True).start()
+        self.addCleanup(s.server_close); self.addCleanup(s.shutdown)
+        s.url = "http://127.0.0.1:%d" % s.server_port
+        return s
+
+    def fake(self, name, items=()):
+        return self.serve(Fake, name=name, items=list(items), tags=[{"id": 3, "label": "ana"}], added=[], keys=[], redirect_to="", html=False, refuse=False, folders=[{"path": "/a"}, {"path": "/b"}])
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory(); self.addCleanup(t.cleanup); self.folder = t.name
+        f = lambda i, **k: {"id": i, "title": i, "year": 2000, **k}
+        with open(os.path.join(t.name, "titles.json"), "w", encoding="utf-8") as d:
+            json.dump({"refreshed": "x", "errors": [], "film": {"ranked": [f("tt1"), f("tt2"), f("tt3")]}, "series": {"ranked": [f("tt5", tvdb="55"), f("tt6", tvdb=66)]}}, d)
+        self.r = self.fake("Radarr", [{"id": 1, "imdbId": "tt3", "tmdbId": 3, "hasFile": True}, {"id": 2, "imdbId": "tt4", "tmdbId": 4, "hasFile": False}, {"id": 3, "tmdbId": 5}])
+        self.s = self.fake("Sonarr", [{"id": 1, "tvdbId": 66, "statistics": {"episodeFileCount": 3, "percentOfEpisodes": 40.0}}, {"id": 2, "tvdbId": 77, "imdbId": "tt7", "statistics": {"episodeFileCount": 3, "percentOfEpisodes": 100.0}}, {"id": 3, "tvdbId": 88}])
+        self.w = self.serve(functools.partial(web.Page, folder=t.name))
+        users.COST = (2, 1, 1); users.attempts.clear()
+        self.cookie = None; self.ask("/setup", {"name": "first", "password": "test-password"})
+
+    def ask(self, path, d=None, content_type="application/json"):
+        r = urllib.request.Request(self.w.url + path, None if d is None else json.dumps(d).encode(), {"Content-Type": content_type, "Cookie": self.cookie or ""})
+        try:
+            with urllib.request.urlopen(r, timeout=5) as o:
+                self.cookie = (o.headers.get("Set-Cookie") or "").split(";")[0] or self.cookie
+                return o.status, json.load(o)
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, json.load(e)
+
+    def link(self, s, **k):
+        return self.ask("/programs", {"program": s.name.lower(), "url": s.url + "/", "key": KEY, **k})
+
+    def test_connection(self):
+        self.assertEqual(self.ask("/programs"), (200, {"radarr": {}, "sonarr": {}}))
+        self.assertEqual(self.ask("/library"), (200, {}))
+        code, d = self.link(self.r, profile=4, folder="/b", search=False)
+        self.assertEqual((code, d), (200, {"url": self.r.url, "profile": 4, "folder": "/b", "search": False, "version": "9", "profiles": [{"id": 1, "name": "HD"}, {"id": 4, "name": "4K"}], "folders": ["/a", "/b"]}))
+        self.assertEqual(self.link(self.s, profile=99, folder="/missing")[1]["profile"], 1)
+        self.assertEqual(self.ask("/programs", {"program": "radarr", "url": self.r.url, "key": "", "profile": 1})[1]["profile"], 1)  # same url, saved key
+        for path in ("/programs", "/library", "/titles.json"):
+            self.assertNotIn(KEY, json.dumps(self.ask(path)))
+        self.assertEqual(self.ask("/programs", {"program": "radarr", "url": ""}), (200, {}))
+        self.assertEqual(list(programs.load(self.folder)), ["sonarr"])
+        if os.name == "posix":
+            self.assertEqual(os.stat(os.path.join(self.folder, "programs.json")).st_mode & 0o777, 0o600)
+
+    def test_key_does_not_leak(self):
+        self.link(self.r)
+        other = self.fake("Radarr")
+        self.assertEqual(self.ask("/programs", {"program": "radarr", "url": other.url, "key": ""})[0], 422)
+        self.assertEqual(other.keys, [])
+        this_one = self.fake("Radarr"); this_one.redirect_to = other.url + "/api/v3/system/status"
+        self.assertIn("redirects", self.link(this_one)[1]["error"])
+        self.assertEqual(other.keys, [])
+        self.assertEqual(programs.load(self.folder)["radarr"]["url"], self.r.url)
+
+    def test_errors(self):
+        self.assertIn("API key", self.link(self.r, key="wrong")[1]["error"])
+        self.assertIn("There is no Radarr", self.ask("/programs", {"program": "radarr", "url": self.s.url, "key": KEY})[1]["error"])
+        self.r.html = True; self.assertIn("not found", self.link(self.r)[1]["error"]); self.r.html = False
+        self.r.folders = []; self.assertIn("root folder", self.link(self.r)[1]["error"])
+        for url in ("ftp://x", "http://", "http://a:b@c", "http://x?y=1", "http://x:abc", "http://ž"):
+            self.assertEqual(self.link(self.r, url=url)[0], 422, url)
+        self.assertIn("did not respond", self.link(self.r, url="http://127.0.0.1:1")[1]["error"])
+        for d in ({"program": "x", "url": "a"}, {"program": "radarr"}, {"program": "radarr", "url": 5}, []):
+            self.assertEqual(self.ask("/programs", d)[0], 400, d)
+        self.assertEqual(self.ask("/programs", {"program": "radarr", "url": ""}, "text/plain")[0], 400)
+        self.assertEqual(programs.load(self.folder), {})
+
+    def test_library(self):
+        self.link(self.r); self.link(self.s)
+        self.assertEqual(self.ask("/library")[1], {"radarr": {"titles": {"tt3": "have", "tt4": "added"}}, "sonarr": {"titles": {"66": "partial", "77": "have", "tt7": "have", "88": "added"}}})
+        self.r.shutdown(); self.r.server_close(); programs.cached.clear()
+        d = self.ask("/library")[1]
+        self.assertIn("did not respond", d["radarr"]["error"]); self.assertEqual(len(d["sonarr"]["titles"]), 4)
+
+    def test_adding(self):
+        self.assertIn("not connected", self.ask("/add", {"id": "tt1"})[1]["error"])
+        self.link(self.r, profile=4, folder="/b", search=False); self.link(self.s)
+        self.ask("/library")
+        self.assertEqual(self.ask("/add", {"id": "tt1"}), (200, {"state": "added"}))
+        self.assertEqual(self.r.added, [{"title": "F", "tmdbId": 7, "imdbId": "tt1", "qualityProfileId": 4, "rootFolderPath": "/b", "monitored": True, "tags": [21], "minimumAvailability": "released", "addOptions": {"searchForMovie": False}}])
+        self.assertEqual(self.ask("/library")[1]["radarr"]["titles"]["tt1"], "added")
+        self.assertEqual(self.ask("/add", {"id": "tt5"})[1], {"state": "added"})
+        self.assertEqual({k: self.s.added[0][k] for k in ("tvdbId", "rootFolderPath", "addOptions")}, {"tvdbId": 55, "rootFolderPath": "/a", "addOptions": {"monitor": "all", "searchForMissingEpisodes": True}})
+        self.assertEqual(self.ask("/add", {"id": "tt3"})[1], {"state": "have"})  # already in Radarr
+        self.assertEqual(len(self.r.added), 1)
+        self.assertIn("could not find", self.ask("/add", {"id": "tt2"})[1]["error"])
+        self.assertIn("could not find", self.ask("/add", {"id": "tt6"})[1]["error"])
+        self.assertEqual(self.ask("/add", {"id": "tt999"})[0], 400)
+        self.r.refuse = True; self.assertIn("No space", self.ask("/add", {"id": "tt1"})[1]["error"])
+
+    def test_requests(self):
+        self.link(self.r); self.link(self.s); admin = self.cookie; who = {}
+        for n in ("Ana", "Žac.Đ"):
+            self.cookie = admin; self.ask("/users", {"action": "add", "name": n, "password": "test-password"})
+            self.ask("/login", {"name": n, "password": "test-password"}); who[n] = self.cookie
+
+        def as_user(k, action=None, i=None):
+            self.cookie = k
+            return self.ask("/requests", {"action": action, "id": i} if action else None)
+        a, z = who["Ana"], who["Žac.Đ"]
+        self.assertEqual(self.ask("/add", {"id": "tt1"})[0], 403)
+        self.assertEqual(as_user(a, "send", "tt1")[1][0]["state"], "waiting"); as_user(a, "send", "tt1"); as_user(z, "send", "tt1"); as_user(z, "send", "tt5")
+        self.assertEqual([(x["title"]["id"], x["users"]) for x in as_user(admin)[1]], [("tt1", ["Ana", "Žac.Đ"]), ("tt5", ["Žac.Đ"])])
+        self.assertEqual([x["title"]["id"] for x in as_user(a)[1]], ["tt1"]); self.assertNotIn("users", as_user(a)[1][0])
+        for d in ("approve", "decline"):
+            self.assertEqual(as_user(a, d, "tt1")[0], 403)
+        self.assertEqual(self.r.added, [])
+        self.r.refuse = True; self.assertEqual(as_user(admin, "approve", "tt1")[0], 422); self.assertEqual(len(as_user(admin)[1]), 2); self.r.refuse = False
+        self.assertEqual(len(as_user(admin, "approve", "tt1")[1]), 1)
+        self.assertEqual([o["label"] for o in self.r.tags], ["ana", "zac-d"]); self.assertEqual(self.r.added[0]["tags"], [3, 21])
+        self.assertEqual(as_user(a)[1], []); self.assertEqual(as_user(admin, "approve", "tt1")[0], 422)
+        as_user(admin, "decline", "tt5"); self.assertEqual(as_user(z)[1][0]["state"], "declined"); self.assertEqual(as_user(admin)[1], []); self.assertEqual(self.s.added, [])
+        as_user(z, "send", "tt5"); self.cookie = admin; self.ask("/add", {"id": "tt5"})  # the administrator adds it, which closes the request
+        self.assertEqual([o["label"] for o in self.s.tags], ["ana", "first", "zac-d"]); self.assertEqual(as_user(z)[1], [])
+        as_user(a, "send", "tt2"); self.assertEqual(as_user(a, "cancel", "tt2")[1], []); as_user(a, "send", "tt2")
+        for d in (("x", "tt1"), ("send", "tt999"), ("send", []), ("cancel", None)):
+            self.assertEqual(as_user(a, *d)[0], 400, d)
+        self.cookie = admin; self.ask("/users", {"action": "remove", "id": next(u["id"] for u in self.ask("/users")[1] if u["name"] == "Ana")})
+        self.assertEqual(as_user(admin)[1], [])
+        self.ask("/programs", {"program": "radarr", "url": ""}); self.assertIn("not connected", as_user(z, "send", "tt1")[1]["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

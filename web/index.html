@@ -5,68 +5,68 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>CatalogARR</title>
-<link rel="icon" href="znak.svg">
-<link rel="stylesheet" href="stil.css">
+<link rel="icon" href="logo.svg">
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div id="pozadina" aria-hidden="true"></div>
-<main id="ulaz" hidden></main>
-<div class="okvir" hidden>
-  <aside class="staklo">
-    <div class="marka"><img src="znak.svg" alt="">CatalogARR</div>
-    <nav id="izbor" aria-label="Lists"></nav>
-    <p id="stanje" class="tiho malo"></p>
-    <div id="tko"><span></span><button type="button" class="gumb" id="odjava">Sign out</button></div>
+<div id="backdrop" aria-hidden="true"></div>
+<main id="sign-in" hidden></main>
+<div class="frame" hidden>
+  <aside class="glass">
+    <div class="brand"><img src="logo.svg" alt="">CatalogARR</div>
+    <nav id="menu" aria-label="Lists"></nav>
+    <p id="updated" class="muted small"></p>
+    <div id="who"><span></span><button type="button" class="btn" id="sign-out">Sign out</button></div>
   </aside>
   <main>
-    <div class="vrh"><h1 id="naslov"></h1><div id="radnje"></div></div>
-    <p id="opis" class="tiho"></p>
-    <form id="postavke" class="staklo" hidden>
-      <div class="glavna"><label for="broj">Number of films in the main top list</label><input id="broj" type="number" min="10" max="1000" required></div>
-      <div class="glavna"><label for="broj-serija">Number of series in the main top list</label><input id="broj-serija" type="number" min="10" max="1000" required></div>
+    <div class="page-head"><h1 id="title"></h1><div id="actions"></div></div>
+    <p id="description" class="muted"></p>
+    <form id="settings" class="glass" hidden>
+      <div class="main-row"><label for="count">Number of films in the main top list</label><input id="count" type="number" min="10" max="1000" required></div>
+      <div class="main-row"><label for="count-series">Number of series in the main top list</label><input id="count-series" type="number" min="10" max="1000" required></div>
       <h2>My top lists</h2>
-      <p class="tiho malo">Each one gets its own entry on the left and its own address, films for Radarr, series for Sonarr. Genre and years are optional.</p>
-      <div id="vlastite"></div>
-      <div><button type="button" class="gumb" id="nova">Add a top list</button></div>
-      <p class="tiho malo">Up to 1000 titles per list. The type cannot be changed after saving. If Radarr or Sonarr reads a list, a higher number means it can add more titles.</p>
+      <p class="muted small">Each one gets its own entry on the left and its own address, films for Radarr, series for Sonarr. Genre and years are optional.</p>
+      <div id="own-lists"></div>
+      <div><button type="button" class="btn" id="add-list">Add a top list</button></div>
+      <p class="muted small">Up to 1000 titles per list. The type cannot be changed after saving. If Radarr or Sonarr reads a list, a higher number means it can add more titles.</p>
       <h2>Order of lists</h2>
-      <p class="tiho malo">Move a list up or down to change its place in the menu. A list you have just added appears here after saving.</p>
-      <div id="poredak"></div>
-      <div class="gumbi"><button class="gumb glavni">Save settings</button></div>
+      <p class="muted small">Move a list up or down to change its place in the menu. A list you have just added appears here after saving.</p>
+      <div id="order"></div>
+      <div class="buttons"><button class="btn primary">Save settings</button></div>
     </form>
-    <section id="programi" class="staklo" hidden>
+    <section id="programs" class="glass" hidden>
       <h2>Radarr and Sonarr</h2>
-      <p class="tiho malo">Connect them to see what is already in your library and to add titles with one click. You will find the API key in each program under Settings, General. The key stays on the server and is never shown on this page.</p>
-      <div id="veze-programa"></div>
+      <p class="muted small">Connect them to see what is already in your library and to add titles with one click. You will find the API key in each program under Settings, General. The key stays on the server and is never shown on this page.</p>
+      <div id="connections"></div>
     </section>
-    <section id="korisnici" class="staklo" hidden>
+    <section id="users" class="glass" hidden>
       <h2>Users</h2>
-      <p class="tiho malo">Everyone has their own My list. Only you can change the settings. What other users want to add waits for your approval under Requests, unless you allow them to add titles themselves.</p>
-      <div id="popis-korisnika"></div>
-      <form id="novi-korisnik" class="korisnik"></form>
+      <p class="muted small">Everyone has their own My list. Only you can change the settings. What other users want to add waits for your approval under Requests, unless you allow them to add titles themselves.</p>
+      <div id="user-list"></div>
+      <form id="new-user" class="user"></form>
     </section>
-    <section id="racun" class="staklo" hidden>
+    <section id="my-account" class="glass" hidden>
       <h2>Your account</h2>
-      <form id="lozinka"></form>
+      <form id="password-form"></form>
     </section>
-    <form id="filteri" class="staklo">
-      <label>Title<input id="trazi" type="search" placeholder="Search" autocomplete="off"></label>
-      <label>Genre<select id="zanr"></select></label>
-      <label>From year<input id="od" type="number" min="1900" max="2100" placeholder="any"></label>
-      <label>Minimum rating<select id="ocjena"><option value="0">any</option><option>6</option><option>7</option><option>7.5</option><option>8</option><option>8.5</option></select></label>
+    <form id="filters" class="glass">
+      <label>Title<input id="search" type="search" placeholder="Search" autocomplete="off"></label>
+      <label>Genre<select id="genre"></select></label>
+      <label>From year<input id="from" type="number" min="1900" max="2100" placeholder="any"></label>
+      <label>Minimum rating<select id="rating"><option value="0">any</option><option>6</option><option>7</option><option>7.5</option><option>8</option><option>8.5</option></select></label>
     </form>
-    <section id="izvoz" class="staklo" hidden>
-      <label><span id="adresa-naziv"></span><input id="adresa" readonly></label>
-      <button type="button" class="gumb" id="kopiraj">Copy address</button>
-      <button type="button" class="gumb" id="datoteka">Download file</button>
-      <p id="uputa" class="tiho malo"></p>
+    <section id="export" class="glass" hidden>
+      <label><span id="address-label"></span><input id="address" readonly></label>
+      <button type="button" class="btn" id="copy">Copy address</button>
+      <button type="button" class="btn" id="download">Download file</button>
+      <p id="help" class="muted small"></p>
     </section>
-    <div id="mreza"></div>
+    <div id="grid"></div>
   </main>
 </div>
-<dialog id="detalji" aria-labelledby="detalji-naslov"></dialog>
-<dialog id="video" aria-labelledby="video-naslov"></dialog>
-<div id="poruka" role="status" aria-live="polite"></div>
+<dialog id="details" aria-labelledby="details-title"></dialog>
+<dialog id="video" aria-labelledby="video-title"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
 <script src="app.js"></script>
 </body>
 </html>

@@ -1,5 +1,5 @@
 [Unit]
-Description=CatalogARR: jednom dnevno
+Description=CatalogARR: once a day
 
 [Timer]
 OnCalendar=*-*-* 15:30

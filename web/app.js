@@ -1,436 +1,434 @@
 "use strict";
 const $ = id => document.getElementById(id);
-const OPISI = {
-  film: { top: "The highest rated films, ranked by official IMDb ratings and number of votes.", popularniNaziv: "Popular", popularni: "Films people are watching and searching for most on IMDb right now.",
-    uskoroNaziv: "Coming to cinemas", uskoro: "Films that are not out yet, ordered by release date." },
-  serija: { top: "The highest rated series and miniseries, ranked by official IMDb ratings and number of votes.", popularniNaziv: "Popular", popularni: "Series people are watching and searching for most right now.",
-    uskoroNaziv: "Coming to TV", uskoro: "New series and new seasons, ordered by premiere date." },
+const TEXTS = {
+  film: { top: "The highest rated films, ranked by official IMDb ratings and number of votes.", popularName: "Popular", popular: "Films people are watching and searching for most on IMDb right now.",
+    upcomingName: "Coming to cinemas", upcoming: "Films that are not out yet, ordered by release date." },
+  series: { top: "The highest rated series and miniseries, ranked by official IMDb ratings and number of votes.", popularName: "Popular", popular: "Series people are watching and searching for most right now.",
+    upcomingName: "Coming to TV", upcoming: "New series and new seasons, ordered by premiere date." },
 };
-const KRITICARI = {
+const CRITICS = {
   "sight-and-sound": ["Sight and Sound", "The greatest films of all time, voted by 1639 critics in 2022. Shared positions mean the same number of votes.", "https://www.bfi.org.uk/sight-and-sound/greatest-films-all-time"],
   metacritic: ["Metacritic", "Films with the highest average critic score. As of 24 December 2026.", "https://www.metacritic.com/browse/movie/"],
   "rotten-tomatoes": ["Rotten Tomatoes", "Their editors' selection, based on critic and audience scores. As of 24 December 2026.", "https://editorial.rottentomatoes.com/guide/best-movies-of-all-time/"],
   afi: ["AFI", "The hundred greatest American films according to the American Film Institute, from 2007. The list is taken from Wikipedia.", "https://en.wikipedia.org/wiki/AFI%27s_100_Years...100_Movies_(10th_Anniversary_Edition)"],
 };
-const RIJECI = {
-  film: { sve: "films", program: "Radarr", uputa: "In Radarr: Settings, Lists, then StevenLu Custom (not Custom Lists). Radarr then reads the list from this address on its own." },
-  serija: { sve: "series", program: "Sonarr", uputa: "In Sonarr: Settings, Import Lists, then Custom List. Sonarr then reads the list from this address on its own." },
+const WORDS = {
+  film: { all: "films", program: "Radarr", help: "In Radarr: Settings, Lists, then StevenLu Custom (not Custom Lists). Radarr then reads the list from this address on its own." },
+  series: { all: "series", program: "Sonarr", help: "In Sonarr: Settings, Import Lists, then Custom List. Sonarr then reads the list from this address on its own." },
 };
-const ZANROVI = ["Action", "Adventure", "Animation", "Biography", "Comedy", "Crime", "Documentary", "Drama", "Family", "Fantasy", "Film-Noir", "History", "Horror", "Music", "Musical", "Mystery", "Romance", "Sci-Fi", "Sport", "Thriller", "War", "Western"];
-// u adresi za izvoz stoje engleska imena; ista tablica je u web.py
-const ADRESA = { popularni: "popular", uskoro: "upcoming", moja: "my-list", "serije-top": "series-top", "serije-popularni": "series-popular", "serije-uskoro": "series-upcoming", "serije-moja": "series-my-list" };
-// stanje iz Radarra i Sonarra: gumb ili oznaka na kartici
-const STANJA = { have: "In library", partial: "Partly in library" };
-let zbirka = {}, zahtjevi = [];
-let ja = null; // prijavljeni korisnik
-let LISTE = {}, podaci, lista = "top", biram = false, odabrani = new Map(), svi = new Map();
+const GENRES = ["Action", "Adventure", "Animation", "Biography", "Comedy", "Crime", "Documentary", "Drama", "Family", "Fantasy", "Film-Noir", "History", "Horror", "Music", "Musical", "Mystery", "Romance", "Sci-Fi", "Sport", "Thriller", "War", "Western"];
+// state from Radarr and Sonarr: a button or a label on the card
+const STATES = { have: "In library", partial: "Partly in library" };
+let library = {}, requests = [];
+let me = null; // the signed-in user
+let LISTS = {}, data, current = "top", selecting = false, selected = new Map(), all = new Map();
 
-const el = (t, svojstva = {}, ...djeca) => { const e = Object.assign(document.createElement(t), svojstva); e.append(...djeca); return e; };
-const broj = n => n.toLocaleString("en", { minimumFractionDigits: 1 });
-const zanrovi = f => [...new Set((f.zanrovi || []).map(z => z === "Science Fiction" ? "Sci-Fi" : z))];
-const jeMoja = k => k === "moja" || k === "serije-moja";
-const vrstaOd = f => f.vrsta || LISTE[lista].vrsta; // na listama kritičara ima i pokoja serija
-const R = () => RIJECI[LISTE[lista].vrsta];
-const filmovi = k => jeMoja(k) ? [...odabrani].filter(([, f]) => (f.vrsta || "film") === LISTE[k].vrsta).map(([id, f]) => svi.get(id) || f) : podaci.liste[k];
-const postavi = l => { odabrani = new Map(l.map(f => [f.id, f])); };
-// istekla prijava: ponovno učitana stranica pokazuje obrazac za prijavu
-const zahtjev = async (put, o) => { const r = await fetch(put, o); if (r.status === 401 && ja) location.reload(); return r; };
-async function posalji(put, d) {
+const el = (t, props = {}, ...children) => { const e = Object.assign(document.createElement(t), props); e.append(...children); return e; };
+const oneDecimal = n => n.toLocaleString("en", { minimumFractionDigits: 1 });
+const genres = f => [...new Set((f.genres || []).map(z => z === "Science Fiction" ? "Sci-Fi" : z))];
+const isMine = k => k === "my-list" || k === "series-my-list";
+const kindOf = f => f.kind || LISTS[current].kind; // critics' lists contain a few series too
+const R = () => WORDS[LISTS[current].kind];
+const titlesIn = k => isMine(k) ? [...selected].filter(([, f]) => (f.kind || "film") === LISTS[k].kind).map(([id, f]) => all.get(id) || f) : data.lists[k];
+const setMine = l => { selected = new Map(l.map(f => [f.id, f])); };
+// expired session: the reloaded page shows the sign-in form
+const api = async (path, o) => { const r = await fetch(path, o); if (r.status === 401 && me) location.reload(); return r; };
+async function send(path, d) {
   let r, o;
-  try { r = await zahtjev(put, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(d) }); o = await r.json(); } catch { throw "The server did not respond, please try again"; }
+  try { r = await api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(d) }); o = await r.json(); } catch { throw "The server did not respond, please try again"; }
   if (!r.ok) throw o.error || "Not saved, please try again";
   return o;
 }
-let red = Promise.resolve();
-// promjene idu jedna za drugom; ako spremanje ne uspije, vraća se ono što je stvarno spremljeno
-function spremi(dodaj, makni) {
-  red = red.then(async () => {
-    await posalji("moja", { dodaj, makni });
+let queue = Promise.resolve();
+// changes go one after another; if saving fails, what is really saved comes back
+function save(add, remove) {
+  queue = queue.then(async () => {
+    await send("my-list", { add, remove });
   }).catch(async () => {
-    poruka("The change was not saved, please try again");
-    try { postavi((await (await zahtjev("filmovi.json")).json()).moja); prikazi(); } catch {}
+    toast("The change was not saved, please try again");
+    try { setMine((await (await api("titles.json")).json()).mine); render(); } catch {}
   });
 }
-function poruka(t) { $("poruka").textContent = t; $("poruka").classList.add("vidi"); clearTimeout(poruka.t); poruka.t = setTimeout(() => $("poruka").classList.remove("vidi"), 2600); }
+function toast(t) { $("toast").textContent = t; $("toast").classList.add("visible"); clearTimeout(toast.t); toast.t = setTimeout(() => $("toast").classList.remove("visible"), 2600); }
 
-function vidljivi() {
-  const t = $("trazi").value.trim().toLowerCase(), z = $("zanr").value, od = +$("od").value || 0, o = +$("ocjena").value;
-  return filmovi(lista).filter(f => f.naslov.toLowerCase().includes(t) && (!z || zanrovi(f).includes(z)) && (f.godina || 9999) >= od && (!o || (f.ocjena || 0) >= o));
+function visibleTitles() {
+  const t = $("search").value.trim().toLowerCase(), z = $("genre").value, from = +$("from").value || 0, o = +$("rating").value;
+  return titlesIn(current).filter(f => f.title.toLowerCase().includes(t) && (!z || genres(f).includes(z)) && (f.year || 9999) >= from && (!o || (f.rating || 0) >= o));
 }
-// Liste po odjeljcima izbornika, spremljenim redoslijedom; ona koje u njemu nema ide iza svoje uobičajene prethodnice.
-function poredak() {
-  const spremljeno = podaci.postavke.redoslijed;
-  return [k => LISTE[k].vrsta === "film" && !KRITICARI[k], k => LISTE[k].vrsta === "serija", k => KRITICARI[k]].map(pripada => {
-    const uobicajeno = Object.keys(LISTE).filter(pripada), l = spremljeno.filter(k => uobicajeno.includes(k));
-    uobicajeno.forEach((k, i) => { if (!l.includes(k)) l.splice(i ? l.indexOf(uobicajeno[i - 1]) + 1 : 0, 0, k); });
+// Lists by menu section, in the saved order; one that is not in it goes after its usual predecessor.
+function menuOrder() {
+  const saved = data.settings.order;
+  return [k => LISTS[k].kind === "film" && !CRITICS[k], k => LISTS[k].kind === "series", k => CRITICS[k]].map(belongs => {
+    const usual = Object.keys(LISTS).filter(belongs), l = saved.filter(k => usual.includes(k));
+    usual.forEach((k, i) => { if (!l.includes(k)) l.splice(i ? l.indexOf(usual[i - 1]) + 1 : 0, 0, k); });
     return l;
   });
 }
-function poredakPostavke() {
-  $("poredak").replaceChildren(...poredak().map((l, i) => {
-    const redovi = el("ol");
-    const osvjezi = () => [...redovi.children].forEach((r, n, svi) => { const [g, d] = r.querySelectorAll("button"); g.disabled = !n; d.disabled = n === svi.length - 1; });
-    const pomak = (r, naziv, gore) => {
-      const b = el("button", { type: "button", className: "gumb strelica", ariaLabel: `Move ${naziv} ${gore ? "up" : "down"}`, textContent: gore ? "↑" : "↓", onclick: () => {
-        if (gore) r.previousElementSibling?.before(r); else r.nextElementSibling?.after(r);
-        osvjezi(); (b.disabled ? r.querySelector("button:enabled") : b)?.focus();
+function renderOrder() {
+  $("order").replaceChildren(...menuOrder().map((l, i) => {
+    const rows = el("ol");
+    const refresh = () => [...rows.children].forEach((r, n, all) => { const [g, d] = r.querySelectorAll("button"); g.disabled = !n; d.disabled = n === all.length - 1; });
+    const moveButton = (r, name, up) => {
+      const b = el("button", { type: "button", className: "btn arrow", ariaLabel: `Move ${name} ${up ? "up" : "down"}`, textContent: up ? "↑" : "↓", onclick: () => {
+        if (up) r.previousElementSibling?.before(r); else r.nextElementSibling?.after(r);
+        refresh(); (b.disabled ? r.querySelector("button:enabled") : b)?.focus();
       } });
       return b;
     };
-    redovi.append(...l.map(k => { const r = el("li"); r.dataset.id = k; r.append(el("span", { textContent: LISTE[k].naziv }), pomak(r, LISTE[k].naziv, true), pomak(r, LISTE[k].naziv, false)); return r; }));
-    osvjezi();
-    return el("section", {}, el("h3", { textContent: ["Films", "Series", "Critics"][i] }), redovi);
+    rows.append(...l.map(k => { const r = el("li"); r.dataset.id = k; r.append(el("span", { textContent: LISTS[k].name }), moveButton(r, LISTS[k].name, true), moveButton(r, LISTS[k].name, false)); return r; }));
+    refresh();
+    return el("section", {}, el("h3", { textContent: ["Films", "Series", "Critics"][i] }), rows);
   }));
 }
-function izbornik() {
-  const gumb = k => {
-    const b = el("button", { type: "button", onclick: () => otvori(k) }, LISTE[k].naziv, ...(k === "postavke" ? [] : [el("span", { textContent: k === "zahtjevi" ? zahtjevi.length : filmovi(k).length })]));
-    if (k === lista) b.setAttribute("aria-current", "page");
+function renderMenu() {
+  const btn = k => {
+    const b = el("button", { type: "button", onclick: () => openView(k) }, LISTS[k].name, ...(k === "settings" ? [] : [el("span", { textContent: k === "requests" ? requests.length : titlesIn(k).length })]));
+    if (k === current) b.setAttribute("aria-current", "page");
     return b;
   };
-  const [filmske, serijske, kriticari] = poredak().map(l => l.map(gumb));
-  $("izbor").replaceChildren(el("section", {}, el("h2", { textContent: "Films" }), ...filmske), el("section", {}, el("h2", { textContent: "Series" }), ...serijske), el("section", {}, el("h2", { textContent: "Critics" }), ...kriticari), el("section", {}, ...(LISTE.zahtjevi ? [gumb("zahtjevi")] : []), gumb("postavke")));
+  const [filmButtons, seriesButtons, critics] = menuOrder().map(l => l.map(btn));
+  $("menu").replaceChildren(el("section", {}, el("h2", { textContent: "Films" }), ...filmButtons), el("section", {}, el("h2", { textContent: "Series" }), ...seriesButtons), el("section", {}, el("h2", { textContent: "Critics" }), ...critics), el("section", {}, ...(LISTS.requests ? [btn("requests")] : []), btn("settings")));
 }
-const plakat = f => f.plakat || `https://images.metahub.space/poster/medium/${f.id}/img`;
-const dan = d => new Date(d.slice(0, 10) + "T12:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
-function veze(f) {
-  const tvdb = f.tvdb ? `dereferrer/${vrstaOd(f) === "serija" ? "series" : "movie"}/${f.tvdb}` : `search?query=${encodeURIComponent(f.naslov)}`;
-  const t = encodeURIComponent(f.naslov);
+const poster = f => f.poster || `https://images.metahub.space/poster/medium/${f.id}/img`;
+const day = d => new Date(d.slice(0, 10) + "T12:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+function links(f) {
+  const tvdb = f.tvdb ? `dereferrer/${kindOf(f) === "series" ? "series" : "movie"}/${f.tvdb}` : `search?query=${encodeURIComponent(f.title)}`;
+  const t = encodeURIComponent(f.title);
   return [["IMDb", "imdb", `https://www.imdb.com/title/${f.id}/`], ["TVDB", "tvdb", `https://thetvdb.com/${tvdb}`],
     ["Metacritic", "metacritic", `https://www.metacritic.com/${f.mc || `search/${t}`}/`], ["Rotten Tomatoes", "rotten-tomatoes", `https://www.rottentomatoes.com/${f.rt || `search?search=${t}`}`],
-  ].map(([naziv, znak, href]) => el("a", { href, target: "_blank", rel: "noopener", className: "znak-veze", title: naziv, ariaLabel: `${naziv}: ${f.naslov}` }, el("img", { src: `${znak}.svg`, alt: "" })));
+  ].map(([name, icon, href]) => el("a", { href, target: "_blank", rel: "noopener", className: "link-icon", title: name, ariaLabel: `${name}: ${f.title}` }, el("img", { src: `${icon}.svg`, alt: "" })));
 }
-function sezone(m) {
-  const sad = new Date().toISOString(), v = (m.videos || []).filter(e => e.season > 0 && e.released);
-  const bilo = v.filter(e => e.released <= sad), iduca = v.filter(e => e.released > sad).sort((a, b) => a.released < b.released ? -1 : 1)[0];
+function seasons(m) {
+  const now = new Date().toISOString(), v = (m.videos || []).filter(e => e.season > 0 && e.released);
+  const aired = v.filter(e => e.released <= now), nextEpisode = v.filter(e => e.released > now).sort((a, b) => a.released < b.released ? -1 : 1)[0];
   return [["Status", { Ended: "ended", Continuing: "still running" }[m.status]],
-    ["Released so far", bilo.length && `seasons: ${new Set(bilo.map(e => e.season)).size}, episodes: ${bilo.length}`],
-    ["Next episode", iduca && `${new Date(iduca.released).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}, season ${iduca.season}, episode ${iduca.episode || iduca.number}`]];
+    ["Released so far", aired.length && `seasons: ${new Set(aired.map(e => e.season)).size}, episodes: ${aired.length}`],
+    ["Next episode", nextEpisode && `${new Date(nextEpisode.released).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}, season ${nextEpisode.season}, episode ${nextEpisode.episode || nextEpisode.number}`]];
 }
-const podaciZa = async f => {
-  const r = await fetch(`https://v3-cinemeta.strem.io/meta/${vrstaOd(f) === "serija" ? "series" : "movie"}/${f.id}.json`); if (!r.ok) throw 0;
+const detailsFor = async f => {
+  const r = await fetch(`https://v3-cinemeta.strem.io/meta/${kindOf(f) === "series" ? "series" : "movie"}/${f.id}.json`); if (!r.ok) throw 0;
   const m = (await r.json()).meta; if (!m) throw 0;
   return m;
 };
-const programZa = f => vrstaOd(f) === "serija" ? "sonarr" : "radarr";
-function gumbDodaj(f) {
-  const p = programZa(f), naziv = p === "sonarr" ? "Sonarr" : "Radarr";
-  if (!zbirka[p] || zbirka[p].error) return [];
-  const s = zbirka[p].titles[f.id] || (f.tvdb && p === "sonarr" && zbirka[p].titles[f.tvdb]);
-  if (s) return [el("span", { className: "stanje " + s, textContent: STANJA[s] || `In ${naziv}` })];
-  if (!ja.canAdd) return zatrazi(f);
-  const b = el("button", { type: "button", className: "u-program", textContent: `Add to ${naziv}`, ariaLabel: `Add to ${naziv}: ${f.naslov}`, onclick: async () => {
+const programFor = f => kindOf(f) === "series" ? "sonarr" : "radarr";
+function addButton(f) {
+  const p = programFor(f), name = p === "sonarr" ? "Sonarr" : "Radarr";
+  if (!library[p] || library[p].error) return [];
+  const s = library[p].titles[f.id] || (f.tvdb && p === "sonarr" && library[p].titles[f.tvdb]);
+  if (s) return [el("span", { className: "status " + s, textContent: STATES[s] || `In ${name}` })];
+  if (!me.canAdd) return requestButton(f);
+  const b = el("button", { type: "button", className: "to-program", textContent: `Add to ${name}`, ariaLabel: `Add to ${name}: ${f.title}`, onclick: async () => {
     b.disabled = true; b.textContent = "Adding";
     try {
-      const d = await posalji("add", { id: f.id });
-      zbirka[p].titles[f.id] = d.state; poruka(`${f.naslov} is in ${naziv}`); osvjeziGumb(f); dohvatiZahtjeve();
-    } catch (e) { b.disabled = false; b.textContent = `Add to ${naziv}`; poruka(e); }
+      const d = await send("add", { id: f.id });
+      library[p].titles[f.id] = d.state; toast(`${f.title} is in ${name}`); refreshButton(f); fetchRequests();
+    } catch (e) { b.disabled = false; b.textContent = `Add to ${name}`; toast(e); }
   } });
   return [b];
 }
-const osvjeziGumb = f => document.querySelectorAll(`[data-dodaj="${f.id}"]`).forEach(m => m.replaceChildren(...gumbDodaj(f)));
-/* Korisnik bez prava dodavanja šalje zahtjev administratoru. */
-function zatrazi(f) {
-  const z = zahtjevi.find(z => z.title.id === f.id);
-  if (z?.state === "waiting") return [el("span", { className: "stanje", textContent: "Requested" })];
-  const naziv = z ? "Declined, ask again" : "Request", b = el("button", { type: "button", className: "u-program", textContent: naziv, ariaLabel: `${naziv}: ${f.naslov}`, onclick: async () => {
+const refreshButton = f => document.querySelectorAll(`[data-add="${f.id}"]`).forEach(m => m.replaceChildren(...addButton(f)));
+/* A user who may not add titles sends a request to the administrator. */
+function requestButton(f) {
+  const z = requests.find(z => z.title.id === f.id);
+  if (z?.state === "waiting") return [el("span", { className: "status", textContent: "Requested" })];
+  const name = z ? "Declined, ask again" : "Request", b = el("button", { type: "button", className: "to-program", textContent: name, ariaLabel: `${name}: ${f.title}`, onclick: async () => {
     b.disabled = true;
-    try { postaviZahtjeve(await posalji("requests", { action: "send", id: f.id })); poruka("The request has been sent"); osvjeziGumb(f); } catch (e) { b.disabled = false; poruka(e); }
+    try { setRequests(await send("requests", { action: "send", id: f.id })); toast("The request has been sent"); refreshButton(f); } catch (e) { b.disabled = false; toast(e); }
   } });
   return [b];
 }
-function postaviZahtjeve(l) {
-  if (JSON.stringify(l) === JSON.stringify(zahtjevi)) return;
-  zahtjevi = l; lista === "zahtjevi" ? prikazi() : izbornik();
+function setRequests(l) {
+  if (JSON.stringify(l) === JSON.stringify(requests)) return;
+  requests = l; current === "requests" ? render() : renderMenu();
 }
-async function dohvatiZahtjeve() { try { const r = await zahtjev("requests", { cache: "no-cache" }); if (r.ok) postaviZahtjeve(await r.json()); } catch {} }
-function redZahtjeva(z) {
-  const f = z.title, naziv = programZa(f) === "sonarr" ? "Sonarr" : "Radarr";
-  const gumb = (textContent, action, poslije, glavni) => { const b = el("button", { type: "button", className: "gumb" + (glavni ? " glavni" : ""), textContent, ariaLabel: `${textContent}: ${f.naslov}`, onclick: async () => {
-    const svi = b.parentElement.querySelectorAll("button"); svi.forEach(x => { x.disabled = true; });
-    try { const l = await posalji("requests", { action, id: f.id }); poruka(poslije); if (action === "approve") await dohvatiZbirku(); postaviZahtjeve(l); } catch (e) { svi.forEach(x => { x.disabled = false; }); poruka(e); }
+async function fetchRequests() { try { const r = await api("requests", { cache: "no-cache" }); if (r.ok) setRequests(await r.json()); } catch {} }
+function requestRow(z) {
+  const f = z.title, name = programFor(f) === "sonarr" ? "Sonarr" : "Radarr";
+  const btn = (textContent, action, doneText, primary) => { const b = el("button", { type: "button", className: "btn" + (primary ? " primary" : ""), textContent, ariaLabel: `${textContent}: ${f.title}`, onclick: async () => {
+    const all = b.parentElement.querySelectorAll("button"); all.forEach(x => { x.disabled = true; });
+    try { const l = await send("requests", { action, id: f.id }); toast(doneText); if (action === "approve") await fetchLibrary(); setRequests(l); } catch (e) { all.forEach(x => { x.disabled = false; }); toast(e); }
   } }); return b; };
-  return el("div", { className: "zahtjev staklo" }, el("img", { src: plakat(f), alt: "", loading: "lazy" }),
-    el("div", {}, el("button", { type: "button", className: "naslov-zahtjeva", textContent: f.naslov + (f.godina ? ` (${f.godina})` : ""), onclick: () => detalji(f) }),
-      el("p", { className: "tiho malo", textContent: ja.admin ? `${vrstaOd(f) === "serija" ? "Series" : "Film"}, requested by ${z.users.join(", ")}` : z.state === "waiting" ? "Waiting for approval" : "Declined" })),
-    el("div", { className: "gumbi" }, ...(ja.admin ? [gumb("Approve", "approve", `${f.naslov} is in ${naziv}`, true), gumb("Decline", "decline", "The request has been declined")]
-      : [gumb(z.state === "waiting" ? "Cancel request" : "Remove", "cancel", "The request has been removed")])));
+  return el("div", { className: "request glass" }, el("img", { src: poster(f), alt: "", loading: "lazy" }),
+    el("div", {}, el("button", { type: "button", className: "request-title", textContent: f.title + (f.year ? ` (${f.year})` : ""), onclick: () => details(f) }),
+      el("p", { className: "muted small", textContent: me.admin ? `${kindOf(f) === "series" ? "Series" : "Film"}, requested by ${z.users.join(", ")}` : z.state === "waiting" ? "Waiting for approval" : "Declined" })),
+    el("div", { className: "buttons" }, ...(me.admin ? [btn("Approve", "approve", `${f.title} is in ${name}`, true), btn("Decline", "decline", "The request has been declined")]
+      : [btn(z.state === "waiting" ? "Cancel request" : "Remove", "cancel", "The request has been removed")])));
 }
-const mjestoDodaj = f => { const m = el("div", { className: "dodavanje" }, ...gumbDodaj(f)); m.dataset.dodaj = f.id; return m; };
-async function dohvatiZbirku() {
-  try { const r = await zahtjev("library", { cache: "no-cache" }); if (!r.ok) throw 0; zbirka = await r.json(); } catch { return; }
-  document.querySelectorAll("[data-dodaj]").forEach(m => { const f = svi.get(m.dataset.dodaj) || odabrani.get(m.dataset.dodaj); if (f) m.replaceChildren(...gumbDodaj(f)); });
-  const g = Object.values(zbirka).find(z => z.error); if (g) poruka(g.error);
+const addSpot = f => { const m = el("div", { className: "add-spot" }, ...addButton(f)); m.dataset.add = f.id; return m; };
+async function fetchLibrary() {
+  try { const r = await api("library", { cache: "no-cache" }); if (!r.ok) throw 0; library = await r.json(); } catch { return; }
+  document.querySelectorAll("[data-add]").forEach(m => { const f = all.get(m.dataset.add) || selected.get(m.dataset.add); if (f) m.replaceChildren(...addButton(f)); });
+  const g = Object.values(library).find(z => z.error); if (g) toast(g.error);
 }
-function program(ime, s) {
-  const naziv = ime === "sonarr" ? "Sonarr" : "Radarr", polje = (t, e) => el("label", {}, t, e);
-  const url = el("input", { type: "text", inputMode: "url", placeholder: `http://192.0.2.10:${ime === "sonarr" ? 8989 : 7878}`, value: s.url || "", required: true, autocomplete: "off", spellcheck: false });
-  const kljuc = el("input", { type: "password", autocomplete: "new-password", placeholder: s.url ? "saved" : "" });
-  const izbor = (l, v) => { const e = el("select", {}, ...l.map(([value, textContent]) => el("option", { value, textContent }))); e.value = v; return e; };
-  const profil = s.profiles && izbor(s.profiles.map(p => [p.id, p.name]), s.profile), mapa = s.folders && izbor(s.folders.map(m => [m, m]), s.folder);
-  const trazi = el("input", { type: "checkbox", checked: s.search !== false });
-  const stanje = el("p", { className: "malo " + (s.error ? "lose" : s.version ? "dobro" : "tiho"), role: "status", textContent: s.error || (s.version ? `Connected, version ${s.version}` : "Not connected") });
-  const gumb = el("button", { className: "gumb glavni", textContent: s.url ? "Save" : "Connect" });
-  const salji = async d => {
-    gumb.disabled = true; stanje.className = "malo tiho"; stanje.textContent = "Checking";
+function programForm(id, s) {
+  const name = id === "sonarr" ? "Sonarr" : "Radarr", field = (t, e) => el("label", {}, t, e);
+  const url = el("input", { type: "text", inputMode: "url", placeholder: `http://192.0.2.10:${id === "sonarr" ? 8989 : 7878}`, value: s.url || "", required: true, autocomplete: "off", spellcheck: false });
+  const key = el("input", { type: "password", autocomplete: "new-password", placeholder: s.url ? "saved" : "" });
+  const choice = (l, v) => { const e = el("select", {}, ...l.map(([value, textContent]) => el("option", { value, textContent }))); e.value = v; return e; };
+  const profile = s.profiles && choice(s.profiles.map(p => [p.id, p.name]), s.profile), folder = s.folders && choice(s.folders.map(m => [m, m]), s.folder);
+  const search = el("input", { type: "checkbox", checked: s.search !== false });
+  const status = el("p", { className: "small " + (s.error ? "bad" : s.version ? "good" : "muted"), role: "status", textContent: s.error || (s.version ? `Connected, version ${s.version}` : "Not connected") });
+  const btn = el("button", { className: "btn primary", textContent: s.url ? "Save" : "Connect" });
+  const submit = async d => {
+    btn.disabled = true; status.className = "small muted"; status.textContent = "Checking";
     try {
-      const o = await posalji("programs", { program: ime, ...d });
-      o.url && poruka(`${naziv} is connected`); novi.replaceWith(program(ime, o)); dohvatiZbirku();
-    } catch (e) { gumb.disabled = false; stanje.className = "malo lose"; stanje.textContent = e; }
+      const o = await send("programs", { program: id, ...d });
+      o.url && toast(`${name} is connected`); form.replaceWith(programForm(id, o)); fetchLibrary();
+    } catch (e) { btn.disabled = false; status.className = "small bad"; status.textContent = e; }
   };
-  const novi = el("form", { className: "program", onsubmit: e => { e.preventDefault(); salji({ url: url.value, key: kljuc.value, ...(profil ? { profile: +profil.value, folder: mapa.value } : {}), search: trazi.checked }); } },
-    el("h3", { textContent: naziv }), polje("Address", url), polje("API key", kljuc), ...(profil ? [polje("Quality profile", profil), polje("Folder", mapa)] : []),
-    el("label", { className: "kvacica" }, trazi, "Start searching as soon as a title is added"), stanje,
-    el("div", { className: "gumbi" }, gumb, ...(s.url ? [el("button", { type: "button", className: "gumb", textContent: "Disconnect", onclick: () => { if (confirm(`Disconnect ${naziv}? The saved API key will be deleted.`)) salji({ url: "" }); } })] : [])));
-  return novi;
+  const form = el("form", { className: "program", onsubmit: e => { e.preventDefault(); submit({ url: url.value, key: key.value, ...(profile ? { profile: +profile.value, folder: folder.value } : {}), search: search.checked }); } },
+    el("h3", { textContent: name }), field("Address", url), field("API key", key), ...(profile ? [field("Quality profile", profile), field("Folder", folder)] : []),
+    el("label", { className: "check" }, search, "Start searching as soon as a title is added"), status,
+    el("div", { className: "buttons" }, btn, ...(s.url ? [el("button", { type: "button", className: "btn", textContent: "Disconnect", onclick: () => { if (confirm(`Disconnect ${name}? The saved API key will be deleted.`)) submit({ url: "" }); } })] : [])));
+  return form;
 }
-const unos = (naziv, svojstva) => { const i = el("input", { required: true, ...svojstva }); return [el("label", {}, naziv, i), i]; };
-const NOVA = { type: "password", autocomplete: "new-password", minLength: 10, maxLength: 200 };
-const IME = { type: "text", autocapitalize: "none", spellcheck: false, maxLength: 32 };
-/* Obrazac koji šalje podatke i grešku pokaže u sebi. */
-function obrazac(forma, gumb, posao, ...djeca) {
-  const greska = el("p", { className: "malo lose", role: "alert" }), b = el("button", { className: "gumb glavni", textContent: gumb });
-  forma.replaceChildren(...djeca, greska, b);
-  forma.onsubmit = async e => { e.preventDefault(); greska.textContent = ""; b.disabled = true; try { await posao(); } catch (x) { greska.textContent = x; } b.disabled = false; };
+const labeled = (name, props) => { const i = el("input", { required: true, ...props }); return [el("label", {}, name, i), i]; };
+const NEW_PASSWORD = { type: "password", autocomplete: "new-password", minLength: 10, maxLength: 200 };
+const USERNAME = { type: "text", autocapitalize: "none", spellcheck: false, maxLength: 32 };
+/* A form that sends its data and shows the error inside itself. */
+function setupForm(form, btn, task, ...children) {
+  const error = el("p", { className: "small bad", role: "alert" }), b = el("button", { className: "btn primary", textContent: btn });
+  form.replaceChildren(...children, error, b);
+  form.onsubmit = async e => { e.preventDefault(); error.textContent = ""; b.disabled = true; try { await task(); } catch (x) { error.textContent = x; } b.disabled = false; };
 }
-function korisnik(k) {
-  const r = el("div", { className: "korisnik" }, el("strong", { textContent: k.name }));
-  if (k.admin) { r.append(el("span", { className: "tiho malo", textContent: "Administrator" })); return r; }
-  const naredba = (action, d) => posalji("users", { action, id: k.id, ...d });
-  const smije = el("input", { type: "checkbox", checked: k.canAdd, onchange: async () => { try { await naredba("rights", { canAdd: smije.checked }); poruka("Saved"); } catch (e) { smije.checked = !smije.checked; poruka(e); } } });
-  const f = el("form", { hidden: true, className: "nova-lozinka" }), [polje, i] = unos(`New password for ${k.name}`, NOVA);
-  obrazac(f, "Save password", async () => { await naredba("password", { password: i.value }); i.value = ""; f.hidden = true; poruka("The password has been changed"); }, polje);
-  r.append(el("label", { className: "kvacica" }, smije, "Can add titles without approval"),
-    el("button", { type: "button", className: "gumb", textContent: "New password", onclick: () => { f.hidden = !f.hidden; if (!f.hidden) i.focus(); } }),
-    el("button", { type: "button", className: "gumb", textContent: "Remove", ariaLabel: `Remove ${k.name}`, onclick: async () => { if (confirm(`Remove ${k.name}? Their list will be deleted.`)) try { popisKorisnika(await naredba("remove")); } catch (e) { poruka(e); } } }), f);
+function userRow(k) {
+  const r = el("div", { className: "user" }, el("strong", { textContent: k.name }));
+  if (k.admin) { r.append(el("span", { className: "muted small", textContent: "Administrator" })); return r; }
+  const command = (action, d) => send("users", { action, id: k.id, ...d });
+  const allowed = el("input", { type: "checkbox", checked: k.canAdd, onchange: async () => { try { await command("rights", { canAdd: allowed.checked }); toast("Saved"); } catch (e) { allowed.checked = !allowed.checked; toast(e); } } });
+  const f = el("form", { hidden: true, className: "new-password-form" }), [field, i] = labeled(`New password for ${k.name}`, NEW_PASSWORD);
+  setupForm(f, "Save password", async () => { await command("password", { password: i.value }); i.value = ""; f.hidden = true; toast("The password has been changed"); }, field);
+  r.append(el("label", { className: "check" }, allowed, "Can add titles without approval"),
+    el("button", { type: "button", className: "btn", textContent: "New password", onclick: () => { f.hidden = !f.hidden; if (!f.hidden) i.focus(); } }),
+    el("button", { type: "button", className: "btn", textContent: "Remove", ariaLabel: `Remove ${k.name}`, onclick: async () => { if (confirm(`Remove ${k.name}? Their list will be deleted.`)) try { showUsers(await command("remove")); } catch (e) { toast(e); } } }), f);
   return r;
 }
-const popisKorisnika = l => $("popis-korisnika").replaceChildren(...l.map(korisnik));
-async function prikaziRacune() {
-  const [p1, stara] = unos("Current password", { type: "password", autocomplete: "current-password" }), [p2, nova] = unos("New password, at least 10 characters", NOVA);
-  obrazac($("lozinka"), "Change password", async () => { await posalji("password", { old: stara.value, new: nova.value }); $("lozinka").reset(); poruka("The password has been changed"); }, p1, p2);
-  if (!ja.admin) return;
-  const [p3, ime] = unos("Username", { ...IME, autocomplete: "off" }), [p4, loz] = unos("Password, at least 10 characters", NOVA), smije = el("input", { type: "checkbox" });
-  obrazac($("novi-korisnik"), "Add user", async () => { popisKorisnika(await posalji("users", { action: "add", name: ime.value, password: loz.value, canAdd: smije.checked })); poruka(`${ime.value} has been added`); $("novi-korisnik").reset(); },
-    el("h3", { textContent: "Add a user" }), p3, p4, el("label", { className: "kvacica" }, smije, "Can add titles without approval"));
-  try { const r = await zahtjev("users", { cache: "no-cache" }); if (!r.ok) throw 0; popisKorisnika(await r.json()); } catch { $("popis-korisnika").replaceChildren(el("p", { className: "lose", textContent: "The users could not be loaded. Refresh the page." })); }
+const showUsers = l => $("user-list").replaceChildren(...l.map(userRow));
+async function showAccounts() {
+  const [p1, oldPassword] = labeled("Current password", { type: "password", autocomplete: "current-password" }), [p2, newPassword] = labeled("New password, at least 10 characters", NEW_PASSWORD);
+  setupForm($("password-form"), "Change password", async () => { await send("password", { old: oldPassword.value, new: newPassword.value }); $("password-form").reset(); toast("The password has been changed"); }, p1, p2);
+  if (!me.admin) return;
+  const [p3, username] = labeled("Username", { ...USERNAME, autocomplete: "off" }), [p4, password] = labeled("Password, at least 10 characters", NEW_PASSWORD), allowed = el("input", { type: "checkbox" });
+  setupForm($("new-user"), "Add user", async () => { showUsers(await send("users", { action: "add", name: username.value, password: password.value, canAdd: allowed.checked })); toast(`${username.value} has been added`); $("new-user").reset(); },
+    el("h3", { textContent: "Add a user" }), p3, p4, el("label", { className: "check" }, allowed, "Can add titles without approval"));
+  try { const r = await api("users", { cache: "no-cache" }); if (!r.ok) throw 0; showUsers(await r.json()); } catch { $("user-list").replaceChildren(el("p", { className: "bad", textContent: "The users could not be loaded. Refresh the page." })); }
 }
-async function prikaziPrograme() {
-  $("veze-programa").replaceChildren(el("p", { className: "tiho", textContent: "Checking the connection" }));
-  try { const r = await zahtjev("programs", { cache: "no-cache" }); if (!r.ok) throw 0; $("veze-programa").replaceChildren(...Object.entries(await r.json()).map(([k, s]) => program(k, s))); }
-  catch { $("veze-programa").replaceChildren(el("p", { className: "lose", textContent: "The connection could not be checked. Refresh the page." })); }
+async function showPrograms() {
+  $("connections").replaceChildren(el("p", { className: "muted", textContent: "Checking the connection" }));
+  try { const r = await api("programs", { cache: "no-cache" }); if (!r.ok) throw 0; $("connections").replaceChildren(...Object.entries(await r.json()).map(([k, s]) => programForm(k, s))); }
+  catch { $("connections").replaceChildren(el("p", { className: "bad", textContent: "The connection could not be checked. Refresh the page." })); }
 }
-const natpis = () => [el("img", { src: "youtube.svg", alt: "" }), el("span", { textContent: "Watch trailer" })];
-async function najava(f) {
-  const d = $("video"), okvir = el("div", { className: "platno" }, el("p", { textContent: "Loading the trailer" }));
-  const trazi = `https://www.youtube.com/results?search_query=${encodeURIComponent(`${f.naslov} ${f.godina || ""} trailer`)}`;
-  const veza = el("a", { className: "najava", href: trazi, target: "_blank", rel: "noopener" }, el("img", { src: "youtube.svg", alt: "" }), el("span", { textContent: "Open on YouTube" }));
-  d.replaceChildren(el("div", { className: "traka" }, el("h2", { id: "video-naslov", textContent: f.naslov }), el("div", { className: "veze" }, veza, el("button", { type: "button", textContent: "Close", onclick: () => d.close() }))), okvir);
+const trailerLabel = () => [el("img", { src: "youtube.svg", alt: "" }), el("span", { textContent: "Watch trailer" })];
+async function trailer(f) {
+  const d = $("video"), frame = el("div", { className: "screen" }, el("p", { textContent: "Loading the trailer" }));
+  const search = `https://www.youtube.com/results?search_query=${encodeURIComponent(`${f.title} ${f.year || ""} trailer`)}`;
+  const link = el("a", { className: "trailer", href: search, target: "_blank", rel: "noopener" }, el("img", { src: "youtube.svg", alt: "" }), el("span", { textContent: "Open on YouTube" }));
+  d.replaceChildren(el("div", { className: "bar" }, el("h2", { id: "video-title", textContent: f.title }), el("div", { className: "links" }, link, el("button", { type: "button", textContent: "Close", onclick: () => d.close() }))), frame);
   d.showModal();
-  const poruka = t => okvir.replaceChildren(el("p", { textContent: t }));
-  const ids = await podaciZa(f).then(m => (m.trailerStreams || []).map(t => t.ytId).filter(Boolean)).catch(() => []);
-  if (!okvir.isConnected || !d.open) return;
-  const pusti = n => {
-    if (!ids.length) return poruka("There is no trailer for this title. The button above opens a YouTube search.");
-    veza.href = `https://www.youtube.com/watch?v=${encodeURIComponent(ids[n] || ids[0])}`;
-    if (n >= ids.length) return poruka("This trailer cannot be played here. Open it on YouTube with the button above.");
-    const v = el("iframe", { title: `Trailer: ${f.naslov}`, allow: "autoplay; encrypted-media; fullscreen; picture-in-picture", allowFullscreen: true, referrerPolicy: "strict-origin-when-cross-origin",
+  const toast = t => frame.replaceChildren(el("p", { textContent: t }));
+  const ids = await detailsFor(f).then(m => (m.trailerStreams || []).map(t => t.ytId).filter(Boolean)).catch(() => []);
+  if (!frame.isConnected || !d.open) return;
+  const play = n => {
+    if (!ids.length) return toast("There is no trailer for this title. The button above opens a YouTube search.");
+    link.href = `https://www.youtube.com/watch?v=${encodeURIComponent(ids[n] || ids[0])}`;
+    if (n >= ids.length) return toast("This trailer cannot be played here. Open it on YouTube with the button above.");
+    const v = el("iframe", { title: `Trailer: ${f.title}`, allow: "autoplay; encrypted-media; fullscreen; picture-in-picture", allowFullscreen: true, referrerPolicy: "strict-origin-when-cross-origin",
       src: `https://www.youtube-nocookie.com/embed/${encodeURIComponent(ids[n])}?autoplay=1&rel=0&enablejsapi=1&origin=${encodeURIComponent(location.origin)}` });
     v.onload = () => v.contentWindow.postMessage('{"event":"listening","id":1}', "https://www.youtube-nocookie.com");
-    // YouTube javlja grešku kad je najava uklonjena ili je vlasnik ne da ugraditi; tada ide sljedeća
-    naGresku = e => { if (e.source === v.contentWindow && e.origin === "https://www.youtube-nocookie.com" && /"event":"onError"/.test(e.data)) pusti(n + 1); };
-    okvir.replaceChildren(v);
+    // YouTube reports an error when a trailer is removed or may not be embedded; then the next one plays
+    onPlayerError = e => { if (e.source === v.contentWindow && e.origin === "https://www.youtube-nocookie.com" && /"event":"onError"/.test(e.data)) play(n + 1); };
+    frame.replaceChildren(v);
   };
-  pusti(0);
+  play(0);
 }
-let naGresku = null;
-addEventListener("message", e => naGresku?.(e));
+let onPlayerError = null;
+addEventListener("message", e => onPlayerError?.(e));
 $("video").addEventListener("click", e => { if (e.target === $("video")) $("video").close(); });
-$("video").addEventListener("close", () => { if (!$("video").open) { naGresku = null; $("video").replaceChildren(); } });
-async function detalji(f) {
-  const d = $("detalji"), serija = vrstaOd(f) === "serija", podaci = el("dl"), opis = el("p", { textContent: f.opis || "" }), mjesto = el("span");
-  const popuni = redovi => podaci.replaceChildren(...redovi.filter(([, v]) => v).flatMap(([k, v]) => [el("dt", { textContent: k }), el("dd", { textContent: v })]));
-  const osnovno = m => [["Rating", f.ocjena && `★ ${broj(f.ocjena)}${f.glasovi ? ` (${f.glasovi.toLocaleString("en")} votes)` : ""}`],
-    ["Genre", zanrovi(m.genres ? { zanrovi: m.genres } : f).join(", ")], [serija ? "First episode" : "Released", (m.released || (!serija && f.izlazak)) && dan(m.released || f.izlazak)], ["Runtime", (m.runtime || f.trajanje || "").replace(/^(\d+) ?min$/, "$1 minutes")]];
-  popuni(osnovno({}));
-  const kadar = el("div", { className: "kadar" }, el("img", { alt: "", src: `https://images.metahub.space/background/medium/${f.id}/img`, onerror() { this.remove(); } }));
-  const slika = el("img", { className: "mali", alt: "", src: plakat(f), onerror() { this.remove(); } });
-  const stanje = el("p", { className: "tiho malo", textContent: "Loading details" });
-  d.replaceChildren(el("button", { type: "button", className: "zatvori", textContent: "Close", onclick: () => d.close() }), kadar,
-    el("div", { className: "sadrzaj" }, slika, el("div", { className: "tekst" }, el("h2", { id: "detalji-naslov", textContent: f.naslov + (f.godina ? ` (${f.godina})` : "") }), opis, podaci, stanje, el("div", { className: "veze" }, mjesto, ...veze(f), mjestoDodaj(f)))));
+$("video").addEventListener("close", () => { if (!$("video").open) { onPlayerError = null; $("video").replaceChildren(); } });
+async function details(f) {
+  const d = $("details"), series = kindOf(f) === "series", data = el("dl"), description = el("p", { textContent: f.description || "" }), trailerSpot = el("span");
+  const fillRows = rows => data.replaceChildren(...rows.filter(([, v]) => v).flatMap(([k, v]) => [el("dt", { textContent: k }), el("dd", { textContent: v })]));
+  const basics = m => [["Rating", f.rating && `★ ${oneDecimal(f.rating)}${f.votes ? ` (${f.votes.toLocaleString("en")} votes)` : ""}`],
+    ["Genre", genres(m.genres ? { genres: m.genres } : f).join(", ")], [series ? "First episode" : "Released", (m.released || (!series && f.released)) && day(m.released || f.released)], ["Runtime", (m.runtime || f.runtime || "").replace(/^(\d+) ?min$/, "$1 minutes")]];
+  fillRows(basics({}));
+  const still = el("div", { className: "still" }, el("img", { alt: "", src: `https://images.metahub.space/background/medium/${f.id}/img`, onerror() { this.remove(); } }));
+  const image = el("img", { className: "thumb", alt: "", src: poster(f), onerror() { this.remove(); } });
+  const status = el("p", { className: "muted small", textContent: "Loading details" });
+  d.replaceChildren(el("button", { type: "button", className: "close", textContent: "Close", onclick: () => d.close() }), still,
+    el("div", { className: "content" }, image, el("div", { className: "text" }, el("h2", { id: "details-title", textContent: f.title + (f.year ? ` (${f.year})` : "") }), description, data, status, el("div", { className: "links" }, trailerSpot, ...links(f), addSpot(f)))));
   d.dataset.id = f.id; d.showModal(); d.scrollTop = 0;
   try {
-    const m = await podaciZa(f);
+    const m = await detailsFor(f);
     if (d.dataset.id !== f.id) return;
-    opis.textContent = m.description || f.opis || "No description."; stanje.remove();
-    const popis = x => [x || []].flat().join(", ");
-    popuni([...osnovno(m), ...(serija ? sezone(m) : []), ["Director", popis(m.director)], ["Writer", popis(m.writer)], ["Cast", popis(m.cast)], ["Country", m.country], ["Awards", m.awards]]);
-    if (m.trailerStreams?.length) mjesto.replaceWith(el("button", { type: "button", className: "najava", onclick: () => najava(f) }, ...natpis()));
-  } catch { stanje.textContent = "More details are not available right now."; }
+    description.textContent = m.description || f.description || "No description."; status.remove();
+    const names = x => [x || []].flat().join(", ");
+    fillRows([...basics(m), ...(series ? seasons(m) : []), ["Director", names(m.director)], ["Writer", names(m.writer)], ["Cast", names(m.cast)], ["Country", m.country], ["Awards", m.awards]]);
+    if (m.trailerStreams?.length) trailerSpot.replaceWith(el("button", { type: "button", className: "trailer", onclick: () => trailer(f) }, ...trailerLabel()));
+  } catch { status.textContent = "More details are not available right now."; }
 }
-$("detalji").addEventListener("click", e => { if (e.target === $("detalji")) $("detalji").close(); });
-function kartica(f) {
-  const slika = el("img", { alt: "", loading: "lazy", src: plakat(f), onerror() { this.remove(); } });
-  const kvaka = el("span", { className: "kvaka", innerHTML: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.4 3.4L13 4.8"/></svg>' });
-  // pregled: plakat otvara detalje; biranje: plakat dodaje na listu ili miče s nje
-  const b = el("button", { type: "button", className: "plakat", onclick: () => detalji(f) }, el("span", { className: "bez", textContent: f.naslov }), slika);
-  if (f.opis) b.append(el("span", { className: "opis" }, el("span", { textContent: f.opis })));
-  if (LISTE[lista].rang) b.append(el("span", { className: "mjesto", textContent: f.mjesto || podaci.liste[lista].indexOf(f) + 1 }));
-  if (biram || (odabrani.has(f.id) && !jeMoja(lista))) b.append(kvaka);
-  b.setAttribute("aria-label", biram ? f.naslov : f.naslov + (odabrani.has(f.id) ? ", on your list" : ""));
-  if (biram) {
-    b.setAttribute("aria-pressed", odabrani.has(f.id));
+$("details").addEventListener("click", e => { if (e.target === $("details")) $("details").close(); });
+function card(f) {
+  const image = el("img", { alt: "", loading: "lazy", src: poster(f), onerror() { this.remove(); } });
+  const tick = el("span", { className: "tick", innerHTML: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.4 3.4L13 4.8"/></svg>' });
+  // browsing: a poster opens the details; selecting: a poster adds to the list or removes from it
+  const b = el("button", { type: "button", className: "poster", onclick: () => details(f) }, el("span", { className: "fallback", textContent: f.title }), image);
+  if (f.description) b.append(el("span", { className: "description" }, el("span", { textContent: f.description })));
+  if (LISTS[current].ranked) b.append(el("span", { className: "rank", textContent: f.rank || data.lists[current].indexOf(f) + 1 }));
+  if (selecting || (selected.has(f.id) && !isMine(current))) b.append(tick);
+  b.setAttribute("aria-label", selecting ? f.title : f.title + (selected.has(f.id) ? ", on your list" : ""));
+  if (selecting) {
+    b.setAttribute("aria-pressed", selected.has(f.id));
     b.onclick = () => {
-      if (odabrani.delete(f.id)) spremi([], [f.id]); else { odabrani.set(f.id, { ...f, vrsta: vrstaOd(f) }); spremi([f.id], []); }
-      b.setAttribute("aria-pressed", odabrani.has(f.id));
-      izbornik(); if (jeMoja(lista)) prikazi(); else radnje(vidljivi());
+      if (selected.delete(f.id)) save([], [f.id]); else { selected.set(f.id, { ...f, kind: kindOf(f) }); save([f.id], []); }
+      b.setAttribute("aria-pressed", selected.has(f.id));
+      renderMenu(); if (isMine(current)) render(); else renderActions(visibleTitles());
     };
-  } else if (odabrani.has(f.id)) kvaka.classList.add("na-listi");
-  const datum = f.izlazak ? dan(f.izlazak) : "";
-  const podatak = el("div", { className: "podaci" }, el("span", { textContent: LISTE[lista].uskoro ? datum || `${f.godina || ""} (no date)` : f.godina || "" }));
-  if (f.ocjena) podatak.append(el("b", { textContent: "★ " + broj(f.ocjena) }));
-  return el("article", { className: "film" }, b, el("h2", { textContent: f.naslov }),
-    podatak, el("div", { className: "tiho malo", textContent: (f.sezona > 1 ? `Season ${f.sezona}, ` : f.sezona ? "New series, " : "") + zanrovi(f).slice(0, 2).join(", ") }),
-    el("div", { className: "veze" }, el("button", { type: "button", className: "najava", ariaLabel: `Watch trailer: ${f.naslov}`, onclick: () => najava(f) }, ...natpis()), mjestoDodaj(f), ...veze(f)));
+  } else if (selected.has(f.id)) tick.classList.add("on-list");
+  const date = f.released ? day(f.released) : "";
+  const item = el("div", { className: "data" }, el("span", { textContent: LISTS[current].upcoming ? date || `${f.year || ""} (no date)` : f.year || "" }));
+  if (f.rating) item.append(el("b", { textContent: "★ " + oneDecimal(f.rating) }));
+  return el("article", { className: "film" }, b, el("h2", { textContent: f.title }),
+    item, el("div", { className: "muted small", textContent: (f.season > 1 ? `Season ${f.season}, ` : f.season ? "New series, " : "") + genres(f).slice(0, 2).join(", ") }),
+    el("div", { className: "links" }, el("button", { type: "button", className: "trailer", ariaLabel: `Watch trailer: ${f.title}`, onclick: () => trailer(f) }, ...trailerLabel()), addSpot(f), ...links(f)));
 }
-function radnje(v) {
-  const g = (t, f, c = "") => el("button", { type: "button", className: "gumb " + c, textContent: t, onclick: f });
-  const izvoz = g("Export list", () => { $("izvoz").hidden = !$("izvoz").hidden; }, "glavni");
-  const nacin = t => g(t, () => { biram = !biram; if (biram) $("izvoz").hidden = true; prikazi(); }, biram ? "glavni" : "");
-  if (!biram) return $("radnje").replaceChildren(...(filmovi(lista).length ? [nacin("Select"), izvoz] : []));
-  const gumbi = [], sve = v.length && v.every(f => odabrani.has(f.id));
-  if (jeMoja(lista)) {
-    const moji = filmovi(lista).map(f => f.id);
-    if (moji.length) gumbi.push(g("Clear list", () => { if (confirm(`Remove all ${R().sve} from your list?`)) { spremi([], moji); moji.forEach(i => odabrani.delete(i)); prikazi(); } }));
-  } else if (v.length) gumbi.push(g(sve ? `Deselect all (${v.length})` : `Select all shown (${v.length})`, () => {
-    v.forEach(f => sve ? odabrani.delete(f.id) : odabrani.set(f.id, { ...f, vrsta: vrstaOd(f) })); spremi(sve ? [] : v.map(f => f.id), sve ? v.map(f => f.id) : []); prikazi();
+function renderActions(v) {
+  const g = (t, f, c = "") => el("button", { type: "button", className: "btn " + c, textContent: t, onclick: f });
+  const exportButton = g("Export list", () => { $("export").hidden = !$("export").hidden; }, "primary");
+  const mode = t => g(t, () => { selecting = !selecting; if (selecting) $("export").hidden = true; render(); }, selecting ? "primary" : "");
+  if (!selecting) return $("actions").replaceChildren(...(titlesIn(current).length ? [mode("Select"), exportButton] : []));
+  const buttons = [], all = v.length && v.every(f => selected.has(f.id));
+  if (isMine(current)) {
+    const myIds = titlesIn(current).map(f => f.id);
+    if (myIds.length) buttons.push(g("Clear list", () => { if (confirm(`Remove all ${R().all} from your list?`)) { save([], myIds); myIds.forEach(i => selected.delete(i)); render(); } }));
+  } else if (v.length) buttons.push(g(all ? `Deselect all (${v.length})` : `Select all shown (${v.length})`, () => {
+    v.forEach(f => all ? selected.delete(f.id) : selected.set(f.id, { ...f, kind: kindOf(f) })); save(all ? [] : v.map(f => f.id), all ? v.map(f => f.id) : []); render();
   }));
-  $("radnje").replaceChildren(...gumbi, nacin("Done"));
+  $("actions").replaceChildren(...buttons, mode("Done"));
 }
-function prikazi() {
-  $("racun").hidden = lista !== "postavke"; ["postavke", "programi", "korisnici"].forEach(i => { $(i).hidden = lista !== "postavke" || !ja.admin; });
-  if (lista === "postavke") {
-    $("naslov").textContent = LISTE.postavke.naziv; $("opis").textContent = LISTE.postavke.opis;
-    $("filteri").hidden = true; $("radnje").replaceChildren(); $("mreza").replaceChildren(); $("broj").value = podaci.postavke.top; $("broj-serija").value = podaci.postavke.serije_top; $("vlastite").replaceChildren(...podaci.postavke.liste.map(vlastita)); poredakPostavke();
-    return izbornik();
+function render() {
+  $("my-account").hidden = current !== "settings"; ["settings", "programs", "users"].forEach(i => { $(i).hidden = current !== "settings" || !me.admin; });
+  if (current === "settings") {
+    $("title").textContent = LISTS.settings.name; $("description").textContent = LISTS.settings.description;
+    $("filters").hidden = true; $("actions").replaceChildren(); $("grid").replaceChildren(); $("count").value = data.settings.top; $("count-series").value = data.settings.series_top; $("own-lists").replaceChildren(...data.settings.lists.map(ownList)); renderOrder();
+    return renderMenu();
   }
-  if (lista === "zahtjevi") {
-    $("naslov").textContent = LISTE.zahtjevi.naziv; $("opis").textContent = LISTE.zahtjevi.opis; $("filteri").hidden = true; $("radnje").replaceChildren();
-    $("mreza").replaceChildren(zahtjevi.length ? el("div", { className: "zahtjevi" }, ...zahtjevi.map(redZahtjeva)) : el("p", { className: "prazno staklo tiho", textContent: ja.admin ? "No requests are waiting." : "You have no requests." }));
-    return izbornik();
+  if (current === "requests") {
+    $("title").textContent = LISTS.requests.name; $("description").textContent = LISTS.requests.description; $("filters").hidden = true; $("actions").replaceChildren();
+    $("grid").replaceChildren(requests.length ? el("div", { className: "requests" }, ...requests.map(requestRow)) : el("p", { className: "empty glass muted", textContent: me.admin ? "No requests are waiting." : "You have no requests." }));
+    return renderMenu();
   }
-  const v = vidljivi();
-  $("naslov").textContent = LISTE[lista].naziv; $("opis").textContent = !biram ? LISTE[lista].opis : jeMoja(lista) ? "Click a poster to remove it from the list. When you are finished, click Done." : "Click a poster to add it to your list or remove it. When you are finished, click Done.";
-  if (LISTE[lista].izvor) $("opis").append(" ", el("a", { href: LISTE[lista].izvor, target: "_blank", rel: "noopener", textContent: "Open source" }));
-  $("filteri").hidden = !filmovi(lista).length;
-  izbornik(); radnje(v);
-  $("mreza").replaceChildren(...(v.length ? v.map(kartica) : [el("p", { className: "prazno staklo tiho", textContent:
-    filmovi(lista).length ? `No ${R().sve} match the filters.` : jeMoja(lista) ? "This list is empty. Open one of the other lists, click Select, then click the posters you want." : "This list is empty right now." })]));
+  const v = visibleTitles();
+  $("title").textContent = LISTS[current].name; $("description").textContent = !selecting ? LISTS[current].description : isMine(current) ? "Click a poster to remove it from the list. When you are finished, click Done." : "Click a poster to add it to your list or remove it. When you are finished, click Done.";
+  if (LISTS[current].source) $("description").append(" ", el("a", { href: LISTS[current].source, target: "_blank", rel: "noopener", textContent: "Open source" }));
+  $("filters").hidden = !titlesIn(current).length;
+  renderMenu(); renderActions(v);
+  $("grid").replaceChildren(...(v.length ? v.map(card) : [el("p", { className: "empty glass muted", textContent:
+    titlesIn(current).length ? `No ${R().all} match the filters.` : isMine(current) ? "This list is empty. Open one of the other lists, click Select, then click the posters you want." : "This list is empty right now." })]));
 }
-function otvori(k) {
-  lista = k; $("filteri").reset(); $("izvoz").hidden = true; $("adresa").value = `${location.origin}/list/${jeMoja(k) ? ja.listKey + "/" : ""}${ADRESA[k] || k}.json`;
-  if (k === "postavke") { if (ja.admin) prikaziPrograme(); prikaziRacune(); return prikazi(); }
-  if (k === "zahtjevi") { dohvatiZahtjeve(); scrollTo(0, 0); return prikazi(); }
-  const bezOznake = R().program === "Sonarr" ? filmovi(k).filter(f => !f.tvdb).length : 0;
-  $("adresa-naziv").textContent = `List address for ${R().program}`;
-  $("uputa").textContent = R().uputa + (jeMoja(k) ? " This address is only for your list, so do not share it." : "") + (bezOznake ? ` Left out of the export because they have no TVDB id: ${bezOznake}.` : "");
-  const z = [...new Set(filmovi(k).flatMap(zanrovi))].sort();
-  $("zanr").replaceChildren(el("option", { value: "", textContent: "all" }), ...z.map(x => el("option", { textContent: x })));
-  scrollTo(0, 0); prikazi(); requestAnimationFrame(() => scrollTo(0, 0));
+function openView(k) {
+  current = k; $("filters").reset(); $("export").hidden = true; $("address").value = `${location.origin}/list/${isMine(k) ? me.listKey + "/" : ""}${k}.json`;
+  if (k === "settings") { if (me.admin) showPrograms(); showAccounts(); return render(); }
+  if (k === "requests") { fetchRequests(); scrollTo(0, 0); return render(); }
+  const missingId = R().program === "Sonarr" ? titlesIn(k).filter(f => !f.tvdb).length : 0;
+  $("address-label").textContent = `List address for ${R().program}`;
+  $("help").textContent = R().help + (isMine(k) ? " This address is only for your list, so do not share it." : "") + (missingId ? ` Left out of the export because they have no TVDB id: ${missingId}.` : "");
+  const z = [...new Set(titlesIn(k).flatMap(genres))].sort();
+  $("genre").replaceChildren(el("option", { value: "", textContent: "all" }), ...z.map(x => el("option", { textContent: x })));
+  scrollTo(0, 0); render(); requestAnimationFrame(() => scrollTo(0, 0));
 }
-async function preuzmi() {
+async function downloadList() {
   let d;
-  try { await red; const r = await fetch($("adresa").value); if (!r.ok) throw 0; d = await r.json(); } catch { return poruka("The download failed"); }
+  try { await queue; const r = await fetch($("address").value); if (!r.ok) throw 0; d = await r.json(); } catch { return toast("The download failed"); }
   const url = URL.createObjectURL(new Blob([JSON.stringify(d, null, 2)], { type: "application/json" }));
-  el("a", { href: url, download: `catalogarr-${ADRESA[lista] || lista}.json` }).click(); setTimeout(() => URL.revokeObjectURL(url), 5000);
-  poruka(`Titles downloaded: ${d.length}`);
+  el("a", { href: url, download: `catalogarr-${current}.json` }).click(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+  toast(`Titles downloaded: ${d.length}`);
 }
-function pozadina() {
-  const izbor = (podaci ? [...podaci.liste.popularni.slice(0, 20), ...podaci.liste.top.slice(0, 30), ...podaci.liste["serije-top"].slice(0, 30)] : ["tt0068646", "tt0468569", "tt1375666", "tt0133093", "tt0816692", "tt0172495", "tt0944947", "tt0903747"].map(id => ({ id }))).sort(() => Math.random() - .5); let i = 0;
-  const dalje = () => {
-    const s = el("img", { alt: "", src: `https://images.metahub.space/background/medium/${izbor[i++ % izbor.length].id}/img` });
-    s.onload = () => { $("pozadina").append(s); requestAnimationFrame(() => requestAnimationFrame(() => s.classList.add("vidi"))); setTimeout(() => [...$("pozadina").children].slice(0, -1).forEach(x => x.remove()), 3000); };
+function backdrop() {
+  const choice = (data ? [...data.lists.popular.slice(0, 20), ...data.lists.top.slice(0, 30), ...data.lists["series-top"].slice(0, 30)] : ["tt0068646", "tt0468569", "tt1375666", "tt0133093", "tt0816692", "tt0172495", "tt0944947", "tt0903747"].map(id => ({ id }))).sort(() => Math.random() - .5); let i = 0;
+  const showNext = () => {
+    const s = el("img", { alt: "", src: `https://images.metahub.space/background/medium/${choice[i++ % choice.length].id}/img` });
+    s.onload = () => { $("backdrop").append(s); requestAnimationFrame(() => requestAnimationFrame(() => s.classList.add("visible"))); setTimeout(() => [...$("backdrop").children].slice(0, -1).forEach(x => x.remove()), 3000); };
   };
-  dalje(); setInterval(() => document.hidden || dalje(), 25000);
+  showNext(); setInterval(() => document.hidden || showNext(), 25000);
 }
-$("datoteka").onclick = preuzmi;
-$("kopiraj").onclick = async () => {
-  $("adresa").select();
-  try { if (navigator.clipboard) await navigator.clipboard.writeText($("adresa").value); else if (!document.execCommand("copy")) throw 0; poruka("Address copied"); }
-  catch { poruka("The address is selected, copy it with Ctrl+C"); }
+$("download").onclick = downloadList;
+$("copy").onclick = async () => {
+  $("address").select();
+  try { if (navigator.clipboard) await navigator.clipboard.writeText($("address").value); else if (!document.execCommand("copy")) throw 0; toast("Address copied"); }
+  catch { toast("The address is selected, copy it with Ctrl+C"); }
 };
-$("filteri").addEventListener("input", prikazi);
-$("filteri").addEventListener("submit", e => e.preventDefault());
-async function dohvati() {
-  const r = await zahtjev("filmovi.json", { cache: "no-cache" }); if (!r.ok) throw 0;
-  podaci = await r.json(); postavi(podaci.moja); svi.clear(); Object.values(podaci.liste).flat().forEach(f => svi.set(f.id, f));
-  const p = podaci.postavke;
-  LISTE = {};
-  for (const [vrsta, ispred, broj] of [["film", "", p.top], ["serija", "serije-", p.serije_top]]) {
-    const o = OPISI[vrsta];
-    LISTE[ispred + "top"] = { vrsta, naziv: "Top " + broj, opis: o.top, rang: true };
-    p.liste.filter(l => l.vrsta === vrsta).forEach(l => { LISTE[l.id] = { vrsta, naziv: l.naziv, opis: opisListe(l), rang: true }; });
-    LISTE[ispred + "popularni"] = { vrsta, naziv: o.popularniNaziv, opis: o.popularni };
-    LISTE[ispred + "uskoro"] = { vrsta, naziv: o.uskoroNaziv, opis: o.uskoro, uskoro: true };
-    LISTE[ispred + "moja"] = { vrsta, naziv: "My list", opis: "Your own selection. Other users cannot see it." };
+$("filters").addEventListener("input", render);
+$("filters").addEventListener("submit", e => e.preventDefault());
+async function load() {
+  const r = await api("titles.json", { cache: "no-cache" }); if (!r.ok) throw 0;
+  data = await r.json(); setMine(data.mine); all.clear(); Object.values(data.lists).flat().forEach(f => all.set(f.id, f));
+  const p = data.settings;
+  LISTS = {};
+  for (const [kind, prefix, count] of [["film", "", p.top], ["series", "series-", p.series_top]]) {
+    const o = TEXTS[kind];
+    LISTS[prefix + "top"] = { kind, name: "Top " + count, description: o.top, ranked: true };
+    p.lists.filter(l => l.kind === kind).forEach(l => { LISTS[l.id] = { kind, name: l.name, description: describeList(l), ranked: true }; });
+    LISTS[prefix + "popular"] = { kind, name: o.popularName, description: o.popular };
+    LISTS[prefix + "upcoming"] = { kind, name: o.upcomingName, description: o.upcoming, upcoming: true };
+    LISTS[prefix + "my-list"] = { kind, name: "My list", description: "Your own selection. Other users cannot see it." };
   }
-  for (const [k, [naziv, opis, izvor]] of Object.entries(KRITICARI)) if (podaci.liste[k]) LISTE[k] = { vrsta: "film", naziv, opis, izvor, rang: true };
-  if (ja.admin || !ja.canAdd) LISTE.zahtjevi = { naziv: "Requests", opis: ja.admin ? "Titles other users are asking for. When you approve one, it goes to Radarr or Sonarr, tagged with the name of the user." : "Titles you have asked for. The administrator approves or declines them." };
-  LISTE.postavke = { naziv: "Settings", opis: ja.admin ? "Lists, their order, the connection to Radarr and Sonarr, and users." : "Your account." };
-  return podaci;
+  for (const [k, [name, description, source]] of Object.entries(CRITICS)) if (data.lists[k]) LISTS[k] = { kind: "film", name, description, source, ranked: true };
+  if (me.admin || !me.canAdd) LISTS.requests = { name: "Requests", description: me.admin ? "Titles other users are asking for. When you approve one, it goes to Radarr or Sonarr, tagged with the name of the user." : "Titles you have asked for. The administrator approves or declines them." };
+  LISTS.settings = { name: "Settings", description: me.admin ? "Lists, their order, the connection to Radarr and Sonarr, and users." : "Your account." };
+  return data;
 }
-function opisListe(l) {
-  const g = l.od && l.do ? `${l.od} to ${l.do}` : l.od ? `from ${l.od}` : l.do ? `up to ${l.do}` : "";
-  return `Your top list by IMDb rating${l.zanr ? ", genre: " + l.zanr : ""}${g ? ", years: " + g : ""}.`;
+function describeList(l) {
+  const g = l.from && l.to ? `${l.from} to ${l.to}` : l.from ? `from ${l.from}` : l.to ? `up to ${l.to}` : "";
+  return `Your top list by IMDb rating${l.genre ? ", genre: " + l.genre : ""}${g ? ", years: " + g : ""}.`;
 }
-function vlastita(l = {}) {
-  const polje = (naziv, e) => el("label", {}, naziv, e), godina = (k, v) => el("input", { name: k, type: "number", min: 1900, max: 2100, placeholder: "any", value: v || "" });
-  const vrsta = el("select", { name: "vrsta", disabled: !!l.id }, el("option", { value: "film", textContent: "films" }), el("option", { value: "serija", textContent: "series" }));
-  vrsta.value = l.vrsta || "film";
-  const zanr = el("select", { name: "zanr" }, el("option", { value: "", textContent: "all" }),
-    ...ZANROVI.map(z => el("option", { value: z, textContent: z })));
-  zanr.value = l.zanr || "";
-  // top lista filmova nema dokumentarce
-  const dok = () => { const o = zanr.querySelector("[value=Documentary]"); o.hidden = o.disabled = vrsta.value === "film"; if (o.disabled && o.selected) zanr.value = ""; };
-  vrsta.onchange = dok; dok();
-  const r = el("div", { className: "vlastita" }, polje("Name", el("input", { name: "naziv", required: true, maxLength: 40, placeholder: "e.g. Top 100 horror", value: l.naziv || "" })),
-    polje("Type", vrsta), polje("Number", el("input", { name: "broj", type: "number", min: 1, max: 1000, required: true, value: l.broj || 100 })), polje("Genre", zanr), polje("From year", godina("od", l.od)), polje("To year", godina("do", l.do)),
-    el("button", { type: "button", className: "gumb", textContent: "Remove", onclick: () => r.remove() }));
+function ownList(l = {}) {
+  const field = (name, e) => el("label", {}, name, e), year = (k, v) => el("input", { name: k, type: "number", min: 1900, max: 2100, placeholder: "any", value: v || "" });
+  const kind = el("select", { name: "kind", disabled: !!l.id }, el("option", { value: "film", textContent: "films" }), el("option", { value: "series", textContent: "series" }));
+  kind.value = l.kind || "film";
+  const genre = el("select", { name: "genre" }, el("option", { value: "", textContent: "all" }),
+    ...GENRES.map(z => el("option", { value: z, textContent: z })));
+  genre.value = l.genre || "";
+  // the film ranking has no documentaries
+  const syncDocumentary = () => { const o = genre.querySelector("[value=Documentary]"); o.hidden = o.disabled = kind.value === "film"; if (o.disabled && o.selected) genre.value = ""; };
+  kind.onchange = syncDocumentary; syncDocumentary();
+  const r = el("div", { className: "own-list" }, field("Name", el("input", { name: "name", required: true, maxLength: 40, placeholder: "e.g. Top 100 horror", value: l.name || "" })),
+    field("Type", kind), field("Number", el("input", { name: "count", type: "number", min: 1, max: 1000, required: true, value: l.count || 100 })), field("Genre", genre), field("From year", year("from", l.from)), field("To year", year("to", l.to)),
+    el("button", { type: "button", className: "btn", textContent: "Remove", onclick: () => r.remove() }));
   r.dataset.id = l.id || "";
   return r;
 }
-$("nova").onclick = () => { const r = vlastita(); $("vlastite").append(r); r.querySelector("input").focus(); };
-$("postavke").addEventListener("submit", async e => {
+$("add-list").onclick = () => { const r = ownList(); $("own-lists").append(r); r.querySelector("input").focus(); };
+$("settings").addEventListener("submit", async e => {
   e.preventDefault();
-  const liste = [...document.querySelectorAll(".vlastita")].map(r => {
+  const lists = [...document.querySelectorAll(".own-list")].map(r => {
     const v = k => r.querySelector(`[name=${k}]`).value;
-    return { id: r.dataset.id, naziv: v("naziv"), vrsta: v("vrsta"), broj: +v("broj"), zanr: v("zanr"), od: +v("od") || null, do: +v("do") || null };
+    return { id: r.dataset.id, name: v("name"), kind: v("kind"), count: +v("count"), genre: v("genre"), from: +v("from") || null, to: +v("to") || null };
   });
-  if (liste.some(l => l.od && l.do && l.od > l.do)) return poruka("From year must not be later than To year");
+  if (lists.some(l => l.from && l.to && l.from > l.to)) return toast("From year must not be later than To year");
   try {
-    await posalji("postavke", { top: +$("broj").value, serije_top: +$("broj-serija").value, liste, redoslijed: [...document.querySelectorAll("#poredak li")].map(r => r.dataset.id) });
-    await dohvati(); prikazi(); poruka("Settings saved");
-  } catch (e) { poruka(typeof e === "string" ? e : "Not saved, please try again"); }
+    await send("settings", { top: +$("count").value, series_top: +$("count-series").value, lists, order: [...document.querySelectorAll("#order li")].map(r => r.dataset.id) });
+    await load(); render(); toast("Settings saved");
+  } catch (e) { toast(typeof e === "string" ? e : "Not saved, please try again"); }
 });
-$("odjava").onclick = async () => { try { await posalji("logout", { x: 1 }); location.reload(); } catch (e) { poruka(e); } };
-/* Prijava, ili na početku stvaranje prvog računa. */
-function ulaz(prvi) {
-  const f = el("form", { className: "staklo ulaz" }), [p1, ime] = unos("Username", { ...IME, autocomplete: "username" });
-  const [p2, loz] = unos(prvi ? "Password, at least 10 characters" : "Password", prvi ? NOVA : { type: "password", autocomplete: "current-password" }), [p3, jos] = unos("Repeat the password", NOVA);
-  obrazac(f, prvi ? "Create account" : "Sign in", async () => {
-    if (prvi && loz.value !== jos.value) throw "The passwords are not the same.";
-    await posalji(prvi ? "setup" : "login", { name: ime.value, password: loz.value }); location.reload();
-  }, el("div", { className: "marka" }, el("img", { src: "znak.svg", alt: "" }), "CatalogARR"), el("h1", { textContent: prvi ? "Create the first account" : "Sign in" }),
-  ...(prvi ? [el("p", { className: "tiho malo", textContent: "This account manages the settings and the other users." })] : []), p1, p2, ...(prvi ? [p3] : []));
-  $("ulaz").replaceChildren(f); $("ulaz").hidden = false; ime.focus(); pozadina();
+$("sign-out").onclick = async () => { try { await send("logout", { x: 1 }); location.reload(); } catch (e) { toast(e); } };
+/* Sign-in, or creating the first account at the start. */
+function signIn(first) {
+  const f = el("form", { className: "glass sign-in" }), [p1, username] = labeled("Username", { ...USERNAME, autocomplete: "username" });
+  const [p2, password] = labeled(first ? "Password, at least 10 characters" : "Password", first ? NEW_PASSWORD : { type: "password", autocomplete: "current-password" }), [p3, repeat] = labeled("Repeat the password", NEW_PASSWORD);
+  setupForm(f, first ? "Create account" : "Sign in", async () => {
+    if (first && password.value !== repeat.value) throw "The passwords are not the same.";
+    await send(first ? "setup" : "login", { name: username.value, password: password.value }); location.reload();
+  }, el("div", { className: "brand" }, el("img", { src: "logo.svg", alt: "" }), "CatalogARR"), el("h1", { textContent: first ? "Create the first account" : "Sign in" }),
+  ...(first ? [el("p", { className: "muted small", textContent: "This account manages the settings and the other users." })] : []), p1, p2, ...(first ? [p3] : []));
+  $("sign-in").replaceChildren(f); $("sign-in").hidden = false; username.focus(); backdrop();
 }
-const ucitajListe = () => dohvati().then(d => {
-  $("stanje").textContent = "Updated " + new Date(d.osvjezeno).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) + (d.greske.length ? ". Some sources did not respond, so the last saved list is shown." : "");
-  otvori(poredak()[0][0]); pozadina(); dohvatiZahtjeve().then(dohvatiZbirku);
-  if (LISTE.zahtjevi) setInterval(() => document.hidden || dohvatiZahtjeve(), 60000);
-}).catch(() => { $("naslov").textContent = "The lists did not load"; $("opis").textContent = "Refresh the page in a few minutes."; $("filteri").hidden = true; });
+const start = () => load().then(d => {
+  $("updated").textContent = "Updated " + new Date(d.refreshed).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) + (d.errors.length ? ". Some sources did not respond, so the last saved list is shown." : "");
+  openView(menuOrder()[0][0]); backdrop(); fetchRequests().then(fetchLibrary);
+  if (LISTS.requests) setInterval(() => document.hidden || fetchRequests(), 60000);
+}).catch(() => { $("title").textContent = "The lists did not load"; $("description").textContent = "Refresh the page in a few minutes."; $("filters").hidden = true; });
 fetch("session", { cache: "no-cache" }).then(r => { if (!r.ok) throw 0; return r.json(); }).then(s => {
-  if (!s.user) return ulaz(s.setup);
-  ja = s.user; $("tko").querySelector("span").textContent = ja.name; document.querySelector(".okvir").hidden = false;
-  return ucitajListe();
-}).catch(() => { $("ulaz").hidden = false; $("ulaz").replaceChildren(el("p", { className: "staklo ulaz", textContent: "The page did not load. Refresh it in a few minutes." })); });
+  if (!s.user) return signIn(s.setup);
+  me = s.user; $("who").querySelector("span").textContent = me.name; document.querySelector(".frame").hidden = false;
+  return start();
+}).catch(() => { $("sign-in").hidden = false; $("sign-in").replaceChildren(el("p", { className: "glass sign-in", textContent: "The page did not load. Refresh it in a few minutes." })); });

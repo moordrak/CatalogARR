@@ -1,18 +1,18 @@
 [Unit]
-Description=CatalogARR: stranica
+Description=CatalogARR: page
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-User=imdblista
-ExecStart=/usr/bin/python3 -B /opt/imdb-lista/web.py /var/lib/imdb-lista 80
+User=catalogarr
+ExecStart=/usr/bin/python3 -B /opt/catalogarr/web.py /var/lib/catalogarr 80
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 Restart=always
 RestartSec=5
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=/var/lib/imdb-lista
+ReadWritePaths=/var/lib/catalogarr
 ProtectHome=yes
 PrivateTmp=yes
 

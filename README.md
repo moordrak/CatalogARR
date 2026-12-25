@@ -11,17 +11,52 @@ A self-hosted page with film and series lists, ranked by IMDb ratings, that Rada
 - Users can request titles. The administrator approves or declines them.
 - Titles added from the page are tagged with the name of the user in Radarr and Sonarr.
 
+![Top 250 films](images/films.jpg)
+
+| Requests | Settings |
+| --- | --- |
+| ![Requests waiting for approval](images/requests.jpg) | ![Settings](images/settings.jpg) |
+
 ## Install
 
-For Debian 13 with systemd, for example in an LXC container. As root, in the folder with these files:
+After any of these, open the page and create the first account **straight away**: whoever creates it becomes the administrator. The first download of the lists can take several minutes.
+
+### Proxmox VE
+
+Run this in the shell of the Proxmox host (version 8 or newer):
 
 ```bash
-bash instaliraj.sh
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/moordrak/CatalogARR/main/proxmox/catalogarr.sh)"
 ```
 
-The script runs the tests, installs the page on port 80 and downloads the lists, which can take several minutes. Lists refresh once a day. Run the same script to upgrade.
+![Proxmox installer](images/proxmox.jpg)
 
-Then open the page and create the first account **straight away**: whoever creates it becomes the administrator.
+It creates an unprivileged Debian 13 container with 1 core, 512 MB of memory and a 4 GB disk. Choose the advanced install to set the container ID, network, VLAN, storage and everything else yourself.
+
+To upgrade, run `update` in the container.
+
+### Docker
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/moordrak/CatalogARR/main/docker-compose.yml
+docker compose up -d
+```
+
+The page is then on port 8080. Data is kept in the `catalogarr` volume. To upgrade:
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+### Debian
+
+On Debian 13 with systemd, as root, in a copy of this repository:
+
+```bash
+bash install.sh
+```
+
+The page is then on port 80. Run the same script from a newer copy to upgrade.
 
 ## Radarr and Sonarr
 
@@ -35,16 +70,19 @@ List addresses work without signing in, because Radarr and Sonarr have to read t
 - Passwords are stored only as scrypt hashes. API keys stay on the server, in a file only the service can read, and are never sent to the browser.
 - The page itself uses plain HTTP. Use it on your home network, and put it behind a reverse proxy with HTTPS that sends `X-Forwarded-Proto`. It is not meant to be open to the internet.
 
-Forgotten password, as root:
+Forgotten password:
 
 ```bash
-python3 /opt/imdb-lista/korisnici.py /var/lib/imdb-lista USERNAME
+# Proxmox container or Debian, as root
+python3 /opt/catalogarr/users.py /var/lib/catalogarr USERNAME
+# Docker
+docker exec -it catalogarr python users.py /data USERNAME
 ```
 
 ## Tests
 
 ```bash
-python3 -B -m unittest test_web test_programi test_korisnici
+python3 -B -m unittest test_web test_programs test_users
 ```
 
 ## Sources
@@ -52,5 +90,3 @@ python3 -B -m unittest test_web test_programi test_korisnici
 Ratings come from the [IMDb non-commercial datasets](https://developer.imdb.com/non-commercial-datasets/), so use this page for personal, non-commercial purposes only. Other data comes from MDBList, Cinemeta, TVmaze and Wikidata. Trailers play from YouTube.
 
 CatalogARR is not affiliated with IMDb, TheTVDB, Metacritic, Rotten Tomatoes, YouTube, Radarr or Sonarr. Their names and logos belong to their owners.
-
-The code comments are in Croatian.
