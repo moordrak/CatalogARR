@@ -90,3 +90,7 @@ python3 -B -m unittest test_web test_programs test_users
 Ratings come from the [IMDb non-commercial datasets](https://developer.imdb.com/non-commercial-datasets/), so use this page for personal, non-commercial purposes only. Other data comes from MDBList, Cinemeta, TVmaze and Wikidata. Trailers play from YouTube.
 
 CatalogARR is not affiliated with IMDb, TheTVDB, Metacritic, Rotten Tomatoes, YouTube, Radarr or Sonarr. Their names and logos belong to their owners.
+
+## License
+
+The code is under the [MIT License](LICENSE). Logos, posters and list data belong to their owners.
