@@ -3,7 +3,7 @@
 [ -w /data ] || { echo "The data folder is not writable by user 1000."; exit 1; }
 (
   while :; do
-    [ -n "$(find /data/titles.json -mmin -1200 2>/dev/null)" ] || python /app/refresh.py /data || echo "The lists were not refreshed, trying again in an hour."
+    { [ -n "$(find /data/titles.json -mmin -1200 2>/dev/null)" ] && ! grep -q '"partial": true' /data/titles.json; } || python /app/refresh.py /data || echo "The lists were not refreshed, trying again in an hour."
     sleep 3600
   done
 ) &

@@ -360,7 +360,7 @@ $("copy").onclick = async () => {
 $("filters").addEventListener("input", render);
 $("filters").addEventListener("submit", e => e.preventDefault());
 async function load() {
-  const r = await api("titles.json", { cache: "no-cache" }); if (!r.ok) throw 0;
+  const r = await api("titles.json", { cache: "no-cache" }); if (!r.ok) throw r.status;
   data = await r.json(); setMine(data.mine); all.clear(); Object.values(data.lists).flat().forEach(f => all.set(f.id, f));
   const p = data.settings;
   LISTS = {};
@@ -422,11 +422,22 @@ function signIn(first) {
   ...(first ? [el("p", { className: "muted small", textContent: "This account manages the settings and the other users." })] : []), p1, p2, ...(first ? [p3] : []));
   $("sign-in").replaceChildren(f); $("sign-in").hidden = false; username.focus(); backdrop();
 }
-const start = () => load().then(d => {
+// on the first run the lists fill up in steps, so the page asks again until they are complete
+function showUpdated(d) {
+  clearTimeout(refill);
+  if (d.partial) { $("updated").textContent = "Descriptions and links are still being downloaded. This page updates by itself."; refill = setTimeout(() => load().then(n => { showUpdated(n); if (!selecting && !["settings", "requests"].includes(current)) render(); else renderMenu(); }).catch(() => showUpdated(d)), 15000); return; }
   $("updated").textContent = "Updated " + new Date(d.refreshed).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) + (d.errors.length ? ". Some sources did not respond, so the last saved list is shown." : "");
+}
+let refill;
+const start = () => load().then(d => {
+  showUpdated(d);
   openView(menuOrder()[0][0]); backdrop(); fetchRequests().then(fetchLibrary);
   if (LISTS.requests) setInterval(() => document.hidden || fetchRequests(), 60000);
-}).catch(() => { $("title").textContent = "The lists did not load"; $("description").textContent = "Refresh the page in a few minutes."; $("filters").hidden = true; });
+}).catch(e => {
+  $("filters").hidden = true;
+  if (e === 503) { $("title").textContent = "Downloading the lists"; $("description").textContent = "The first films appear in about a minute. This page opens them by itself."; refill = setTimeout(start, 5000); return; }
+  $("title").textContent = "The lists did not load"; $("description").textContent = "Refresh the page in a few minutes.";
+});
 fetch("session", { cache: "no-cache" }).then(r => { if (!r.ok) throw 0; return r.json(); }).then(s => {
   if (!s.user) return signIn(s.setup);
   me = s.user; $("who").querySelector("span").textContent = me.name; document.querySelector(".frame").hidden = false;

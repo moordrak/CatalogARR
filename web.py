@@ -190,7 +190,7 @@ class Page(SimpleHTTPRequestHandler):
             return
         if path == "/titles.json":
             d = load(folder, "titles.json", None)
-            return self.json({"refreshed": d["refreshed"], "errors": d["errors"], "lists": all_lists(folder), "mine": my_list(folder, k), "settings": settings(folder)}) if d else self.json({}, 503)
+            return self.json({"refreshed": d["refreshed"], "errors": d["errors"], "partial": bool(d.get("partial")), "lists": all_lists(folder), "mine": my_list(folder, k), "settings": settings(folder)}) if d else self.json({}, 503)
         if path == "/requests":
             return self.json(title_requests.listing(folder, k))
         self.json({"/library": programs.library, "/programs": programs.status, "/users": lambda m: [users.public(x) for x in users.load_all(m)]}[path](folder))

@@ -161,7 +161,16 @@ def upcoming(kind, items, today):
 
 
 def main():
-    before, errors, today = load(OUTPUT), [], dt.date.today().isoformat()
+    before, errors, today, began = load(OUTPUT), [], dt.date.today().isoformat(), time.monotonic()
+    first_run = not before or before.get("partial")
+
+    def log(*a):
+        print("%4d s" % (time.monotonic() - began), *a, flush=True)
+
+    def publish(partial):
+        """On the first run the page gets what is ready right away, later only the finished lists."""
+        if first_run or not partial:
+            save(OUTPUT, {"refreshed": dt.datetime.now().astimezone().isoformat(timespec="minutes"), "errors": errors, **({"partial": True} if partial else {}), **output})
 
     def try_source(name, f, old):
         try:
@@ -171,7 +180,9 @@ def main():
             return old
 
     top, ratings = try_source("IMDb", load_ranking, ({v: before.get(v, {}).get("ranked", []) for v in ("film", "series")}, {}))
-    saved, output = load(CACHE), {}
+    saved, output = load(CACHE), {v: {"ranked": top[v], "popular": [], "upcoming": []} for v in ("film", "series")}
+    log("ranking")
+    publish(True)
     for kind in ("film", "series"):
         old = before.get(kind, {})
         pop = try_source("Popular, " + kind, lambda: mdblist(POPULAR[kind], kind)[:100], old.get("popular", []))
@@ -186,10 +197,6 @@ def main():
                     if kind == "series" and not d["tvdb"]:
                         d["tvdb"] = saved.get(i, {}).get("tvdb")
                     saved[i] = d
-        if kind == "series":
-            missing = dict.fromkeys(f["id"] for f in top[kind] + pop if not f.get("tvdb") and not saved.get(f["id"], {}).get("tvdb"))
-            for i in list(missing)[:150]:
-                saved.setdefault(i, {})["tvdb"] = tvdb(i)
         for f in top[kind] + pop + announced:
             for k, v in saved.get(f["id"], {}).items():
                 if v and not (k in ("genres", "tvdb") and f.get(k)):
@@ -200,7 +207,8 @@ def main():
         future = upcoming(kind, pop + announced + (top[kind] if kind == "series" else []), today)
         released_soon = {f["id"] for f in future if f.get("season", 1) == 1}  # a new season does not remove a series from the popular list
         output[kind] = {"ranked": top[kind], "popular": [f for f in pop if f["id"] not in released_soon], "upcoming": future}
-        print(kind, {k: len(v) for k, v in output[kind].items()})
+        log(kind, {k: len(v) for k, v in output[kind].items()})
+        publish(True)
     critics = {k: [{"rank": m, "id": i, "title": n, "year": g, **({"kind": v[0]} if v else {})} for m, i, n, g, *v in l] for k, l in load(CRITICS).items()}
     with cf.ThreadPoolExecutor(8) as p:
         saved.update((i, d) for i, d in p.map(lambda x: fetch_details(x[1], x[0], today), {(f["id"], f.get("kind", "film")) for l in critics.values() for f in l if f["id"] not in saved}) if d)
@@ -209,7 +217,17 @@ def main():
         if f["id"] in ratings:
             f["rating"], f["votes"] = ratings[f["id"]]
     output["critics"] = critics
-    print("critics", {k: len(l) for k, l in critics.items()})
+    log("critics", {k: len(l) for k, l in critics.items()})
+    save(CACHE, saved)
+    publish(True)
+    # the slow part: these two sites want pauses between the questions
+    series = [f for k in ("popular", "ranked") for f in output["series"][k] if not f.get("tvdb")]
+    for i in list(dict.fromkeys(f["id"] for f in series))[:150]:
+        saved.setdefault(i, {})["tvdb"] = tvdb(i)
+    for f in series:
+        if saved.get(f["id"], {}).get("tvdb"):
+            f["tvdb"] = saved[f["id"]]["tvdb"]
+    log("TVDB")
     # first what the page shows, then the rest of the ranking that own lists are made from
     first = [f for v in ("film", "series") for k in ("popular", "upcoming") for f in output[v][k]]
     everything = first + [f for l in critics.values() for f in l] + [f for v in ("film", "series") for f in output[v]["ranked"][:250]] + [f for v in ("film", "series") for f in output[v]["ranked"][250:]]
@@ -217,14 +235,14 @@ def main():
     try:
         links([f["id"] for f in everything], {f["id"] for f in first}, known)
     except Exception as e:  # without an address the icon opens a search, so this is not a list error
-        print("Wikidata:", e)
+        log("Wikidata:", e)
     for f in everything:
         f.update(known.get(f["id"], {}))
-    print("links", len({f["id"] for f in everything}), {k: len({f["id"] for f in everything if f.get(k)}) for k in ("rt", "mc")})
+    log("links", len({f["id"] for f in everything}), {k: len({f["id"] for f in everything if f.get(k)}) for k in ("rt", "mc")})
     save(LINKS, known)
     save(CACHE, saved)
-    save(OUTPUT, {"refreshed": dt.datetime.now().astimezone().isoformat(timespec="minutes"), "errors": errors, **output})
-    print("errors", errors)
+    publish(False)
+    log("errors", errors)
 
 
 if __name__ == "__main__":

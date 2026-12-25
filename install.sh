@@ -11,4 +11,4 @@ install -m 644 catalogarr*.service catalogarr*.timer /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable -q catalogarr catalogarr-refresh.timer
 systemctl restart catalogarr catalogarr-refresh.timer
-systemctl start catalogarr-refresh.service || echo "The lists were not refreshed. The next try is tomorrow, or now with: systemctl start catalogarr-refresh"
+systemctl start --no-block catalogarr-refresh.service  # the lists fill up in the background

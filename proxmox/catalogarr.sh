@@ -187,19 +187,23 @@ install_app() {
   msg_info "Installing Python"
   pct exec "$CTID" -- bash -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 ca-certificates curl' >>"$LOG" 2>&1
   msg_ok "Python installed"
-  msg_info "Installing $APP and downloading the lists (this can take several minutes)"
+  msg_info "Installing $APP"
   curl -fsSL --retry 3 "https://raw.githubusercontent.com/$REPO/$BRANCH/proxmox/update.sh" 2>>"$LOG" | pct exec "$CTID" -- bash -c 'cat > /root/update.sh' >>"$LOG" 2>&1
   pct exec "$CTID" -- env CATALOGARR_REPO="$REPO" CATALOGARR_BRANCH="$BRANCH" bash /root/update.sh >>"$LOG" 2>&1
   pct exec "$CTID" -- rm /root/update.sh
   pct exec "$CTID" -- systemctl is-active --quiet catalogarr || die "$APP did not start."
   msg_ok "$APP installed"
+  msg_info "Downloading the first lists (about a minute)"
+  local i
+  for ((i = 0; i < 180; i++)); do pct exec "$CTID" -- test -s /var/lib/catalogarr/titles.json && break; sleep 1; done
+  if ((i < 180)); then msg_ok "First lists downloaded, the rest arrives in the background"; else stop_spin; fi
 }
 finish() {
   local ip lists
   ip=$(pct exec "$CTID" -- hostname -I | awk '{print $1}')
   lists=$(pct exec "$CTID" -- test -s /var/lib/catalogarr/titles.json && echo yes || true)
   CREATED=""
-  [[ -n $lists ]] || echo "  ${YW}The lists were not downloaded. Try again with: pct exec $CTID -- systemctl start catalogarr-refresh${CL}"
+  [[ -n $lists ]] || echo "  ${YW}The lists are not here yet. See why with: pct exec $CTID -- journalctl -u catalogarr-refresh${CL}"
   echo
   echo "  ${GN}$APP is ready:${CL} ${BL}http://$ip${CL}"
   echo "  ${YW}Open it now and create the first account. Whoever creates it becomes the administrator.${CL}"

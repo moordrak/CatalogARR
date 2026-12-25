@@ -19,7 +19,7 @@ A self-hosted page with film and series lists, ranked by IMDb ratings, that Rada
 
 ## Install
 
-After any of these, open the page and create the first account **straight away**: whoever creates it becomes the administrator. The first download of the lists can take several minutes.
+After any of these, open the page and create the first account **straight away**: whoever creates it becomes the administrator. The first lists appear in about a minute; descriptions and links to other sites follow in the background within a few minutes.
 
 ### Proxmox VE
 
