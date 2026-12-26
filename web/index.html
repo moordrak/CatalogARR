@@ -7,10 +7,34 @@
 <title>CatalogARR</title>
 <link rel="icon" href="logo.svg">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="cinema.css" id="cinema-style" media="not all">
 </head>
 <body>
 <div id="backdrop" aria-hidden="true"></div>
+<div class="back" id="search-back" aria-hidden="true"><img alt=""></div>
 <main id="sign-in" hidden></main>
+<div id="cinema" hidden>
+  <div class="stage">
+    <div class="back" id="c-back" aria-hidden="true"><img alt=""><img alt=""></div>
+    <header>
+      <span class="name"><img src="logo.svg" alt=""><span>CatalogARR<small id="version">v2.0.0</small></span></span>
+      <nav class="tabs" id="c-tabs" aria-label="Films, series, critics"></nav>
+      <span class="right" id="c-right">
+        <button type="button" class="round aa" id="c-aa" aria-label="Text size" title="Text size" aria-expanded="false">Aa</button>
+        <span class="sizes" id="c-sizes" hidden><button type="button" id="c-less" aria-label="Smaller text">A−</button><button type="button" id="c-now" title="Back to normal size" aria-live="polite"></button><button type="button" id="c-plus" aria-label="Larger text">A+</button></span>
+        <span class="finder" id="c-finder" hidden><input id="c-q" type="search" aria-label="Find on this list" placeholder="Find on this list" autocomplete="off"><button type="button" id="c-everywhere">Search all of IMDb</button></span>
+      </span>
+    </header>
+    <nav class="lists" id="c-lists" aria-label="Lists"></nav>
+    <section class="info" id="c-info"></section>
+    <div class="rail">
+      <div class="tools"><b id="c-name"></b><span id="c-count"></span><a id="c-credit" target="_blank" rel="noopener" hidden>Photo: Wikimedia Commons</a><span class="end"><button type="button" id="c-search" title="Search among the titles of this person" hidden>Open in search</button><span id="c-actions"></span><button type="button" id="c-more" aria-expanded="false">Show all</button>
+        <button type="button" class="round step" id="c-prev" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button><button type="button" class="round step" id="c-next" aria-label="Forward"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button></span></div>
+      <div class="strip" id="c-strip"></div>
+    </div>
+  </div>
+  <div class="all" id="c-all" hidden></div>
+</div>
 <div class="frame" hidden>
   <aside class="glass">
     <div class="brand"><img src="logo.svg" alt="">CatalogARR</div>
@@ -20,12 +44,20 @@
   </aside>
   <main>
     <div class="page-head"><h1 id="title"></h1><div id="actions"></div></div>
-    <p id="description" class="muted"></p>
+    <div id="legend-row"><p id="description" class="muted"></p><ul id="legend" aria-label="What the colours mean" hidden></ul></div>
+    <section id="appearance" class="glass" hidden>
+      <h2>Theme</h2>
+      <div id="themes">
+        <label><input type="radio" name="theme" value="cinema"><span class="sample" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span><strong>Cinema</strong><span class="muted small">One title at a time on a big picture, with the actors and critic scores.</span></span></label>
+        <label><input type="radio" name="theme" value="classic"><span class="sample grid" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span><strong>Classic</strong><span class="muted small">The menu on the left and a wall of posters.</span></span></label>
+      </div>
+      <p class="muted small">Only for you. Other users choose their own.</p>
+    </section>
     <form id="settings" class="glass" hidden>
       <div class="main-row"><label for="count">Number of films in the main top list</label><input id="count" type="number" min="10" max="1000" required></div>
       <div class="main-row"><label for="count-series">Number of series in the main top list</label><input id="count-series" type="number" min="10" max="1000" required></div>
       <h2>My top lists</h2>
-      <p class="muted small">Each one gets its own entry on the left and its own address, films for Radarr, series for Sonarr. Genre and years are optional. For lists by people, languages, countries, ratings and more, open Search in the menu.</p>
+      <p class="muted small">Each one gets its own entry in the menu and its own address, films for Radarr, series for Sonarr. Genre and years are optional. For lists by people, languages, countries, ratings and more, open Search.</p>
       <div id="own-lists"></div>
       <div><button type="button" class="btn" id="add-list">Add a top list</button></div>
       <p class="muted small">Up to 1000 titles per list. The type cannot be changed after saving. If Radarr or Sonarr reads a list, a higher number means it can add more titles.</p>
@@ -71,6 +103,7 @@
       <div id="person-results" aria-live="polite"></div>
       <form id="search-form">
         <label hidden>Role<select name="role"></select></label>
+        <label>Title<input name="title" type="search" maxlength="100" placeholder="any" autocomplete="off"></label>
         <label>Type<select name="kind"><option value="film">films</option><option value="series">series</option></select></label>
         <label>Kind<select name="form"></select></label>
         <label>Genre<select name="genre"></select></label>
@@ -95,6 +128,7 @@
       <label>From year<input id="from" type="number" min="1900" max="2100" placeholder="any"></label>
       <label>Minimum rating<select id="rating"><option value="0">any</option><option>6</option><option>7</option><option>7.5</option><option>8</option><option>8.5</option></select></label>
       <label id="library-label" hidden>Library<select id="in-library"><option value="">all</option><option value="yes">In library</option><option value="no">Not in library</option></select></label>
+      <button type="button" id="clear-filters">Clear filters</button>
     </form>
     <section id="export" class="glass" hidden>
       <label><span id="address-label"></span><input id="address" readonly></label>
@@ -107,8 +141,10 @@
 </div>
 <dialog id="details" aria-labelledby="details-title"></dialog>
 <dialog id="sync" aria-labelledby="sync-title"></dialog>
+<dialog id="ask" aria-labelledby="ask-title"></dialog>
 <dialog id="video" aria-labelledby="video-title"></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
+<script src="cinema.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

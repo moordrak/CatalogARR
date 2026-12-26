@@ -1,12 +1,15 @@
 """The connection to Radarr and Sonarr: what is already in the library, and adding titles. The address and key are entered in the settings; the key is never sent to the browser."""
-import http.client, json, os, re, threading, time, unicodedata, urllib.error, urllib.parse, urllib.request
+import contextlib, http.client, json, os, re, threading, time, unicodedata, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 NAMES = {"radarr": "Radarr", "sonarr": "Sonarr"}
 RESOURCE = {"radarr": "movie", "sonarr": "series"}
 FRESH = 60  # seconds a remembered library stays valid
-LOCK = threading.Lock()
+SWITCHES = ("enableRss", "enableAutomaticSearch", "enableInteractiveSearch")  # an indexer with all of them off is not in use
+LOCK, SWITCHING = threading.Lock(), threading.Lock()
+borrowed = {}  # {(folder, program, indexer id): how many searches need it now}
 cached = {}
+outcomes = {}  # {(folder, title id): what the search on chosen indexers has brought, None while it runs}
 
 
 class UserError(Exception):
@@ -50,12 +53,12 @@ def reason(e):
         return ""
 
 
-def ask(name, p, path, body=None, method=None, **query):
+def ask(name, p, path, body=None, method=None, wait=20, **query):
     n = NAMES[name]
     r = urllib.request.Request(p["url"] + "/api/v3/" + path + ("?" + urllib.parse.urlencode(query) if query else ""), None if body is None else json.dumps(body).encode(),
                                {"X-Api-Key": p["key"], "Accept": "application/json", "Content-Type": "application/json"}, method=method)
     try:
-        with OPENER.open(r, timeout=20) as o:
+        with OPENER.open(r, timeout=wait) as o:
             return {} if o.status == 204 else json.load(o)  # newer versions answer a removal without content
     except urllib.error.HTTPError as e:
         with e:
@@ -76,16 +79,17 @@ def options(name, p):
     s = ask(name, p, "system/status")
     if not isinstance(s, dict) or s.get("appName") != NAMES[name]:
         raise UserError("There is no %s at this address." % NAMES[name])
-    with ThreadPoolExecutor(2) as x:
-        profiles, folders = x.map(lambda k: ask(name, p, k), ("qualityprofile", "rootfolder"))
+    with ThreadPoolExecutor(3) as x:
+        profiles, folders, indexers = x.map(lambda k: ask(name, p, k), ("qualityprofile", "rootfolder", "indexer"))
     if not profiles or not folders:
         raise UserError("%s has no quality profile or root folder yet. Add them there first." % NAMES[name])
-    return {"version": s.get("version", ""), "profiles": [{"id": i["id"], "name": i["name"]} for i in profiles], "folders": [m["path"] for m in folders]}
+    return {"version": s.get("version", ""), "profiles": [{"id": i["id"], "name": i["name"]} for i in profiles], "folders": [m["path"] for m in folders],
+            "allIndexers": [{"name": i["name"], "usenet": i.get("protocol") == "usenet"} for i in indexers if any(map(i.get, SWITCHES))]}
 
 
 def public(p, o=None):
     """What the browser may see: everything but the key."""
-    return {**{k: p[k] for k in ("url", "profile", "folder", "search")}, **(o or {})} if p else {}
+    return {**{k: p[k] for k in ("url", "profile", "folder", "search", "indexers") if k in p}, **(o or {})} if p else {}
 
 
 def status(folder):
@@ -134,6 +138,11 @@ def connect(folder, d):
     p["profile"] = d.get("profile") if d.get("profile") in [i["id"] for i in o["profiles"]] else o["profiles"][0]["id"]
     p["folder"] = d.get("folder") if d.get("folder") in o["folders"] else o["folders"][0]
     p["search"] = d.get("search", True) is True
+    # by name, because Prowlarr may make them again with another id; none chosen means all
+    chosen, known = d.get("indexers", old.get("indexers", [])), {i["name"] for i in o["allIndexers"]} | set(old.get("indexers", []))
+    if not isinstance(chosen, list):
+        raise ValueError
+    p["indexers"] = [i for i in chosen if isinstance(i, str) and i in known]
     write(folder, name, p)
     return public(p, o)
 
@@ -187,6 +196,122 @@ def user_tags(name, p, users):
     return [existing[o] if o in existing else ask(name, p, "tag", {"label": o})["id"] for o in dict.fromkeys(map(tag_label, users))]
 
 
+@contextlib.contextmanager
+def interactive(folder, name, p):
+    """The programs list releases only from indexers with Interactive Search on. The chosen ones that have it off get it for the time of the search."""
+    def switch(ids, on):
+        if ids:
+            ask(name, p, "indexer/bulk", {"ids": ids, "enableInteractiveSearch": on}, "PUT")
+    with SWITCHING:
+        mine = [i["id"] for i in ask(name, p, "indexer") if i["name"] in p["indexers"] and any(map(i.get, SWITCHES)) and (not i.get("enableInteractiveSearch") or (folder, name, i["id"]) in borrowed)]
+        switch([i for i in mine if (folder, name, i) not in borrowed], True)
+        for i in mine:
+            borrowed[folder, name, i] = borrowed.get((folder, name, i), 0) + 1
+    try:
+        yield
+    finally:
+        with SWITCHING:
+            for i in mine:
+                borrowed[folder, name, i] -= 1
+            free = [i for i in mine if not borrowed[folder, name, i]]
+            for i in free:
+                del borrowed[folder, name, i]
+            try:
+                switch(free, False)
+            except UserError as e:  # the download itself is not affected
+                print("Interactive Search stayed on:", e, flush=True)
+
+
+def releases(name, p, **query):
+    """What the program found on the chosen indexers and would accept, best first."""
+    l = ask(name, p, "release", wait=180, **query)
+    return sorted((r for r in l if r.get("indexer") in p["indexers"] and not r.get("rejected") and r.get("downloadAllowed", True)), key=lambda r: r.get("releaseWeight", 0))
+
+
+def grab(name, p, r):
+    ask(name, p, "release", {"guid": r["guid"], "indexerId": r["indexerId"]}, wait=60)
+
+
+def search_film(p, x, names):
+    text = "%s: nothing suitable on %s. Radarr keeps following the film." % (x["title"], names)
+    for r in releases("radarr", p, movieId=x["id"])[:3]:
+        try:
+            grab("radarr", p, r)
+            return "%s is downloading from %s" % (x["title"], r["indexer"])
+        except UserError as e:
+            text = "%s: %s" % (x["title"], e)
+    return text
+
+
+def missing_episodes(p, x):
+    """{season: numbers of aired episodes without a file}. Sonarr fetches the episodes of a new series in the background, so this waits for them."""
+    before = []
+    for _ in range(40):
+        l = ask("sonarr", p, "episode", seriesId=x["id"])
+        if l and len(l) == len(before) and not ask("sonarr", p, "series/%d" % x["id"]).get("addOptions"):
+            break
+        before = l
+        time.sleep(3)
+    now, d = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), {}
+    for e in l:
+        if e["seasonNumber"] and e.get("monitored", True) and not e.get("hasFile") and (e.get("airDateUtc") or "9") <= now:
+            d.setdefault(e["seasonNumber"], {})[e["episodeNumber"]] = e["id"]
+    return d
+
+
+def search_series(p, x, names):
+    """Season by season, like Sonarr itself: a release is taken when it brings something missing and nothing that is already taken."""
+    seasons, got, used, problem = missing_episodes(p, x), 0, [], ""
+    if not seasons:
+        return "%s: no aired episodes are missing. Sonarr keeps following the series." % x["title"]
+    for season, wanted in sorted(seasons.items()):
+        taken, failed = set(), 0
+        try:
+            found = releases("sonarr", p, **({"episodeId": next(iter(wanted.values()))} if len(wanted) == 1 else {"seriesId": x["id"], "seasonNumber": season}))
+        except UserError as e:  # the other seasons may still work
+            problem = " %s" % e
+            continue
+        for r in found:
+            brings = set(r.get("mappedEpisodeNumbers") or [])
+            if r.get("mappedSeasonNumber") != season or not brings & set(wanted) or brings & taken:
+                continue
+            try:
+                grab("sonarr", p, r)
+            except UserError as e:
+                problem, failed = " %s" % e, failed + 1
+                if failed == 5:
+                    break
+                continue
+            taken |= brings
+            used += [r["indexer"]] if r["indexer"] not in used else []
+        got += len(taken & set(wanted))
+    total = sum(map(len, seasons.values()))
+    if not got:
+        return "%s: nothing suitable on %s. Sonarr keeps following the series.%s" % (x["title"], names, problem)
+    return "%s: %s downloading from %s" % (x["title"], "all %d episodes are" % total if got == total else "%d of %d episodes are" % (got, total), " and ".join(used))
+
+
+def search_chosen(folder, name, i, p, x):
+    """The programs cannot be told which indexers to use when they search by themselves, so this asks for all releases and hands back the best allowed ones from the chosen indexers."""
+    names = " or ".join(p["indexers"])
+    try:
+        time.sleep(3)  # the program first fetches the other names of the title
+        with interactive(folder, name, p):
+            text = (search_film if name == "radarr" else search_series)(p, x, names)
+    except Exception as e:  # the page is waiting for an answer
+        text = "%s: the search on %s did not work. %s" % (x["title"], names, e if isinstance(e, UserError) else "")
+    with LOCK:
+        outcomes[folder, i] = text
+
+
+def outcome(folder, i):
+    with LOCK:
+        if (folder, i) not in outcomes:
+            return {}
+        text = outcomes[folder, i]
+        return {"searching": True} if text is None else {"text": text}
+
+
 def add(folder, f, kind, users):
     name = program_for(kind)
     p = load(folder).get(name)
@@ -204,11 +329,20 @@ def add(folder, f, kind, users):
     if not x.get("id"):
         new = {k: v for k, v in x.items() if k not in ("id", "path")}
         new.update(qualityProfileId=p["profile"], rootFolderPath=p["folder"], monitored=True, tags=user_tags(name, p, users))
+        chosen = p["search"] and p.get("indexers")
         if name == "radarr":
-            new.update(minimumAvailability="released", addOptions={"searchForMovie": p["search"]})
+            new.update(minimumAvailability="released", addOptions={"searchForMovie": p["search"] and not chosen})
         else:
-            new.update(seasonFolder=True, addOptions={"monitor": "all", "searchForMissingEpisodes": p["search"]})
+            new.update(seasonFolder=True, addOptions={"monitor": "all", "searchForMissingEpisodes": p["search"] and not chosen})
         x = ask(name, p, RESOURCE[name], new)
+        if chosen:
+            out = name == "sonarr" or x.get("isAvailable", True)
+            with LOCK:
+                if len(outcomes) > 500:
+                    outcomes.clear()
+                outcomes[folder, f["id"]] = None if out else "%s is not released yet, so there was no search. Radarr keeps following it." % f["title"]
+            if out:
+                threading.Thread(target=search_chosen, args=(folder, name, f["id"], p, {"title": f["title"], **x}), daemon=True).start()
     s = state_of(name, x)
     with LOCK:
         if (folder, name) in cached:

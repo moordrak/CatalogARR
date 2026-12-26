@@ -1,4 +1,4 @@
-import functools, json, os, tempfile, threading, unittest, urllib.error, urllib.request
+import functools, json, os, re, tempfile, threading, unittest, urllib.error, urllib.request
 from unittest import mock
 import refresh, users, web
 
@@ -99,6 +99,32 @@ class Test(unittest.TestCase):
         for d, content_type in (({"add": ["tt1"]}, "text/plain"), ({"add": "tt1"}, "application/json"), ([], "application/json"), ({"add": [1]}, "application/json")):
             self.assertEqual(self.ask("/my-list", d, content_type)[0], 400)
         self.assertEqual(self.ask(self.my_list + "my-list.json")[1], [])
+
+    def test_title(self):
+        self.assertEqual(self.ask("/title?id=tt0000001&kind=film")[1]["pending"], True)
+        self.assertEqual(self.ask("/scores?film=tt0000001,tt0000002&series=tt0000003")[:2], (200, {}))
+        self.assertEqual(self.ask("/people?id=nm0000158")[0], 200)
+        for q in ("", "?film=", "?film=1", "?film=tt0000001'", "?film=" + ",".join("tt%07d" % i for i in range(101))):
+            self.assertEqual(self.ask("/scores" + q)[0], 400)
+        for bad in ("", "?id=tt1&kind=film", "?id=tt0000001", "?id=tt0000001&kind=x", "?id=../x&kind=film"):
+            self.assertEqual(self.ask("/title" + bad)[0], 400, bad)
+        self.assertEqual(web.numbers(self.folder), {})
+        self.cookie = None
+        self.assertEqual(self.ask("/title?id=tt0000001&kind=film")[0], 401)
+        self.assertEqual(self.ask("/scores?film=tt0000001")[0], 401)
+
+    def test_theme(self):
+        self.assertEqual(self.ask("/session")[1]["user"]["theme"], "cinema")
+        self.assertEqual(self.ask("/theme", {"theme": "classic"})[0], 200)
+        self.assertEqual(self.ask("/session")[1]["user"]["theme"], "classic")
+        self.assertEqual(self.ask("/theme", {"theme": "x"})[0], 400)
+
+
+class Version(unittest.TestCase):
+    def test_same_everywhere(self):
+        here = os.path.dirname(os.path.abspath(__file__)); read = lambda *p: open(os.path.join(here, *p), encoding="utf-8").read()
+        if os.path.exists(os.path.join(here, "CHANGELOG.md")):
+            self.assertEqual(re.search(r'id="version">(.+?)<', read("web", "index.html"))[1], re.search(r"^## (v\S+)$", read("CHANGELOG.md"), re.M)[1])
 
 
 class Languages(unittest.TestCase):

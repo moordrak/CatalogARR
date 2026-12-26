@@ -4,6 +4,7 @@ import getpass, hashlib, hmac, json, os, re, secrets, sys, threading, time
 COST = (2 ** 15, 8, 3)  # scrypt n, r, p
 LIFETIME = 30 * 86400
 MIN_LENGTH = 10
+THEMES = ("cinema", "classic")  # the first is used until someone chooses
 LOCK, HASHING = threading.RLock(), threading.Lock()  # HASHING: passwords are hashed one at a time, to save memory
 attempts = {}
 
@@ -73,7 +74,7 @@ def list_file(k):
 
 
 def public(k):
-    return {"id": k["id"], "name": k["name"], "admin": k["admin"], "canAdd": k["can_add"]}
+    return {"id": k["id"], "name": k["name"], "admin": k["admin"], "canAdd": k["can_add"], "theme": k.get("theme", THEMES[0])}
 
 
 def sign_in(folder, name, password):
@@ -135,6 +136,12 @@ def change(folder, i, **fields):
 def set_password(folder, i, password, keep=None):
     change(folder, i, password=make_hash(password))
     close(folder, who=i, keep=keep)
+
+
+def set_theme(folder, i, theme):
+    if theme not in THEMES:
+        raise ValueError
+    change(folder, i, theme=theme)
 
 
 def manage(folder, d):

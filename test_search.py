@@ -37,6 +37,7 @@ class Search(unittest.TestCase):
         self.assertIsNone(search.people(self.folder, "tom"))
         self.assertEqual(make(self.folder), [4, 7, 3])
         names = lambda q: [p["name"] for p in search.people(self.folder, q)]
+        self.assertEqual((search.person(self.folder, 158), search.person(self.folder, 999)), (search.people(self.folder, "hanks")[:1], []))
         self.assertEqual(names("tom"), ["Tom Hanks", "Tom Đurić O'Hara"])
         self.assertEqual((names("HANKS to"), names("anks"), names("penelope"), names("djuric"), names("duric ohara"), names("%"), names("t")), (["Tom Hanks"], [], ["Penélope Ábc"], [], ["Tom Đurić O'Hara"], [], []))
         self.assertEqual(search.people(self.folder, "hanks")[0], {"id": "nm0000158", "name": "Tom Hanks", "born": 1956, "known": ['Big "One', "Newer", "Show"], "roles": {"actor": {"film": 2, "series": 1}, "director": {"film": 1, "series": 0}}})
@@ -47,7 +48,7 @@ class Search(unittest.TestCase):
         self.assertEqual(ids(), [1, 7, 2])
         self.assertEqual((ids(sort="rating"), ids(sort="year"), ids(sort="oldest")), ([1, 7, 2], [2, 1, 7], [7, 1, 2]))
         self.assertEqual(ids(kind="series"), [3])
-        for filters, expected in (({"person": TOM}, [1, 2]), ({"person": {**TOM, "role": ""}}, [1, 2]), ({"person": {**TOM, "role": "director"}}, [2]), ({"person": {**TOM, "id": "nm0000009", "role": "writer"}}, [1]), ({"genre": "War"}, [1]), ({"genre": "Wa"}, []),
+        for filters, expected in (({"person": TOM}, [1, 2]), ({"person": {**TOM, "role": ""}}, [1, 2]), ({"person": {**TOM, "role": "director"}}, [2]), ({"person": {**TOM, "id": "nm0000009", "role": "writer"}}, [1]), ({"genre": "War"}, [1]), ({"genre": "Wa"}, []), ({"title": "one BIG"}, [1]), ({"title": "%"}, []), ({"title": "_"}, []), ({"title": "e", "to": 2000}, [1]),
                                   ({"from": 1995}, [2]), ({"to": 2000}, [1]), ({"rating": 8.0}, [1, 7]), ({"votes": 5000}, [1, 7]), ({"shortest": 100}, [1]), ({"longest": 100}, [7, 2]), ({"form": "tvMovie"}, [2]), ({"language": "German"}, [2]), ({"language": "Germ"}, []),
                                   ({"country": "United States"}, [1]), ({"country": "France", "language": "French", "person": TOM, "from": 2020, "to": 2020}, [2]), ({"language": "French", "genre": "War"}, [])):
             self.assertEqual(ids(**filters), expected, filters)

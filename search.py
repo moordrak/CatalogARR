@@ -11,6 +11,7 @@ ROLES = {"actress": "actor", **{r: r for r in ("actor", "director", "writer", "p
 FORMS = {"film": ("movie", "tvMovie"), "series": ("tvSeries", "tvMiniSeries")}
 VOTES, USUAL_VOTES = 100, 1000  # titles with fewer votes than the first are not kept, the second is used when nothing else is chosen
 EVERY, AGAIN, ASK_AGAIN = 6.5 * 86400, 20 * 3600, 60 * 86400  # seconds: a new database once a week, after a failure the next day; unknown languages again in two months
+VERSION = 2  # of the database; an older one is made again
 DB, TRIED, ORIGINS, DETAILS = "imdb.db", "imdb.tried", "origins.db", "search-details.json"
 SHOWN = ("poster", "description", "released", "runtime", "tvdb", "lang", "rt", "mc")
 WEIGHT = "(votes * rating + %d * %f) / (votes + %d)" % (refresh.MIN_VOTES, refresh.MEAN, refresh.MIN_VOTES)
@@ -41,7 +42,7 @@ def build(path):
     with closing(sqlite3.connect(path)) as d:
         d.executescript("""PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF; PRAGMA cache_size = -48000;
             CREATE TABLE titles (id INTEGER PRIMARY KEY, kind TEXT, form TEXT, title TEXT, year INTEGER, minutes INTEGER, genres TEXT, rating REAL, votes INTEGER);
-            CREATE TABLE roles (person INTEGER, work INTEGER, role TEXT, PRIMARY KEY (person, work, role)) WITHOUT ROWID;
+            CREATE TABLE roles (person INTEGER, work INTEGER, role TEXT, place INTEGER, PRIMARY KEY (person, work, role)) WITHOUT ROWID;
             CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT, plain TEXT, born INTEGER, votes INTEGER);""")
         ratings = {int(i[2:]): (float(o), int(g)) for i, o, g in lines("title.ratings") if int(g) >= VOTES}
         d.executemany("INSERT INTO titles VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (
@@ -50,12 +51,14 @@ def build(path):
         del ratings
         d.execute("CREATE INDEX by_votes ON titles (kind, votes)")
         kept = {i for i, in d.execute("SELECT id FROM titles")}
-        d.executemany("INSERT OR IGNORE INTO roles VALUES (?, ?, ?)", (
-            (int(r[2][2:]), i, roles[r[3]]) for r in lines("title.principals") if r[3] in roles and (i := int(r[0][2:])) in kept))
+        d.executemany("INSERT OR IGNORE INTO roles VALUES (?, ?, ?, ?)", (
+            (int(r[2][2:]), i, roles[r[3]], number(r[1])) for r in lines("title.principals") if r[3] in roles and (i := int(r[0][2:])) in kept))
+        d.execute("CREATE INDEX by_work ON roles (work)")
         kept = {i for i, in d.execute("SELECT DISTINCT person FROM roles")}
         d.executemany("INSERT INTO people VALUES (?, ?, ?, ?, 0)", (
             (i, name, " " + plain(name), number(r[2])) for r in lines("name.basics") if (i := int(r[0][2:])) in kept and (name := r[1].decode())))
         d.execute("UPDATE people SET votes = (SELECT SUM(votes) FROM titles WHERE id IN (SELECT work FROM roles WHERE person = people.id))")
+        d.execute("PRAGMA user_version = %d" % VERSION)
         d.commit()
         return [d.execute("SELECT COUNT(*) FROM " + t).fetchone()[0] for t in ("titles", "roles", "people")]
 
@@ -64,9 +67,13 @@ def age(path):
     return time.time() - os.path.getmtime(path) if os.path.exists(path) else float("inf")
 
 
+def version(folder):
+    return (ask(folder, "PRAGMA user_version") or [(0,)])[0][0]
+
+
 def renew(folder):
     path, tried = os.path.join(folder, DB), os.path.join(folder, TRIED)
-    if age(path) < EVERY or age(tried) < AGAIN:
+    if (age(path) < EVERY and version(folder) == VERSION) or age(tried) < AGAIN:
         return
     with open(tried, "w"):
         pass
@@ -149,6 +156,15 @@ def people(folder, text, limit=12):
     l = ask(folder, "SELECT id, name, born FROM people WHERE %s ORDER BY votes DESC LIMIT ?" % " AND ".join(["plain LIKE ?"] * len(words)), *("%% %s%%" % w for w in words), limit)
     if l is None:
         return None
+    return described(folder, l)
+
+
+def person(folder, i):
+    """One person by number, as in people()."""
+    return described(folder, ask(folder, "SELECT id, name, born FROM people WHERE id = ?", i) or [])
+
+
+def described(folder, l):
     d = []
     for i, name, born in l:
         t = ask(folder, "SELECT title, kind, role FROM roles JOIN titles ON titles.id = work WHERE person = ? AND votes >= ? ORDER BY votes DESC", i, USUAL_VOTES)
@@ -158,6 +174,11 @@ def people(folder, text, limit=12):
                 count.setdefault(role, {"film": 0, "series": 0})[kind] += 1
             d.append({"id": "nm%07d" % i, "name": name, "born": born, "known": list(dict.fromkeys(x[0] for x in t))[:3], "roles": dict(sorted(count.items(), key=lambda x: -sum(x[1].values())))})
     return d
+
+
+def people_of(folder, i):
+    """(role, person, name) of a title in the order of the credits; nothing while the database is missing or old."""
+    return ask(folder, "SELECT role, person, name FROM roles JOIN people ON people.id = person WHERE work = ? ORDER BY place", i) if version(folder) == VERSION else []
 
 
 def whole(v, low, high):
@@ -177,9 +198,9 @@ def clean(d, kind):
         person = {"id": person["id"], "name": person["name"], "role": person.get("role", "")}
     if rating is not None and (type(rating) not in (int, float) or not 0 < rating <= 10):
         raise ValueError
-    r = {"person": person, "form": d.get("form") or "", "rating": rating, "votes": whole(d.get("votes"), VOTES, 10_000_000), "shortest": whole(d.get("shortest"), 1, 10_000), "longest": whole(d.get("longest"), 1, 10_000),
+    r = {"title": " ".join(str(d.get("title") or "").split()), "person": person, "form": d.get("form") or "", "rating": rating, "votes": whole(d.get("votes"), VOTES, 10_000_000), "shortest": whole(d.get("shortest"), 1, 10_000), "longest": whole(d.get("longest"), 1, 10_000),
          "language": d.get("language") or "", "country": d.get("country") or ""}
-    if (r["form"] and r["form"] not in FORMS[kind]) or any(not isinstance(r[k], str) or len(r[k]) > 60 for k in ("language", "country")) or (r["shortest"] and r["longest"] and r["shortest"] > r["longest"]):
+    if (r["form"] and r["form"] not in FORMS[kind]) or any(not isinstance(r[k], str) or len(r[k]) > 60 for k in ("language", "country")) or len(r["title"]) > 100 or (r["shortest"] and r["longest"] and r["shortest"] > r["longest"]):
         raise ValueError
     return {k: v for k, v in r.items() if v}
 
@@ -199,6 +220,8 @@ def as_title(i, l):
 def find(folder, l):
     """The titles of one search, in its order, and how many there are without the limit."""
     c = [("kind = ?", (l["kind"],)), ("votes >= ?", (l.get("votes") or USUAL_VOTES,))]
+    for word in (l.get("title") or "").split():
+        c.append(("title LIKE ? ESCAPE '\\'", ("%%%s%%" % re.sub(r"([\\%_])", r"\\\1", word),)))
     if p := l.get("person"):
         c.append(("id IN (SELECT work FROM roles WHERE person = ?%s)" % (" AND role = ?" if p["role"] else ""), (int(p["id"][2:]), *([p["role"]] if p["role"] else []))))
     for key, condition in (("form", "form = ?"), ("rating", "rating >= ?"), ("from", "year >= ?"), ("to", "year BETWEEN 1 AND ?"), ("shortest", "minutes >= ?"), ("longest", "minutes BETWEEN 1 AND ?")):

@@ -7,6 +7,7 @@ A self-hosted page with film and series lists, ranked by IMDb ratings, that Rada
 - Top lists of films and series, popular titles, upcoming titles, and critics' lists (Sight and Sound, Metacritic, Rotten Tomatoes, AFI).
 - Your own top lists by genre and years, in the order you choose.
 - Search by people, genre, years, rating, runtime, language and country in any combination. A search can be saved as a list that keeps itself up to date.
+- Two themes. Cinema shows one title at a time on a big picture, with critic scores and the main actors; click a person to see everything they worked on. Classic is a menu and a wall of posters. Everyone chooses their own under Settings, Theme.
 - Sign-in with several users. Everyone has their own list.
 - Optional connection to Radarr and Sonarr: see what is already in the library and add titles with one click, or keep whole lists in sync.
 - Users can request titles. The administrator approves or declines them.
@@ -14,7 +15,11 @@ A self-hosted page with film and series lists, ranked by IMDb ratings, that Rada
 - Optional collections in Jellyfin, on one or more servers: each list becomes a collection with the titles you already have.
 - Optional button that opens a title in Jellyfin, and announced titles shown there as two libraries.
 
-![Top 250 films](images/films.jpg)
+![The Cinema theme](images/cinema.jpg)
+
+| Search in Cinema | The Classic theme |
+| --- | --- |
+| ![Search in the Cinema theme](images/search-cinema.jpg) | ![Top 250 films in the Classic theme](images/films.jpg) |
 
 | Requests | Settings |
 | --- | --- |
@@ -72,6 +77,7 @@ The page is then on port 80. Run the same script from a newer copy to upgrade.
 ## Radarr and Sonarr
 
 - **To add titles from the page:** Settings, Radarr and Sonarr. Enter the address and the API key of each program.
+- **To search only some indexers:** tick them under Radarr or Sonarr in the same place. This is for the first search of a title added from the page; what the programs find later by themselves, and lists they read by themselves, can come from any indexer.
 - **To keep a list in sync:** open a list and click Sync with Radarr (or Sonarr for series). Choose the quality profile and folder. The window says how many titles will be added. CatalogARR then makes an import list in that program, which reads the list by itself, Radarr once a day and Sonarr every 6 hours. The same button stops it; titles already added stay.
 - **To do the same by hand:** click Export list and copy the address. In Radarr use *StevenLu Custom*, in Sonarr use *Custom List*.
 
@@ -120,12 +126,12 @@ docker exec -it catalogarr python users.py /data USERNAME
 ## Tests
 
 ```bash
-python3 -B -m unittest test_web test_programs test_users test_jellyfin test_coming test_covers test_search
+python3 -B -m unittest test_web test_programs test_users test_jellyfin test_coming test_covers test_search test_extras
 ```
 
 ## Sources
 
-Ratings come from the [IMDb non-commercial datasets](https://developer.imdb.com/non-commercial-datasets/), so use this page for personal, non-commercial purposes only. Other data comes from MDBList, Cinemeta, TVmaze and Wikidata. Trailers play from YouTube.
+Ratings come from the [IMDb non-commercial datasets](https://developer.imdb.com/non-commercial-datasets/), so use this page for personal, non-commercial purposes only. Other data comes from MDBList, Cinemeta, [TVmaze](https://www.tvmaze.com) (CC BY-SA) and Wikidata. Photos of people come from Wikimedia Commons; the page of a person links to the photo with its author and license. Trailers play from YouTube.
 
 CatalogARR is not affiliated with IMDb, TheTVDB, Metacritic, Rotten Tomatoes, YouTube, Radarr or Sonarr. Their names and logos belong to their owners.
 

@@ -1,5 +1,21 @@
 # Changelog
 
+## v2.0.0
+
+A new look.
+
+- A new theme, Cinema, which is now the default: one title at a time on a big picture, with a row of posters below. It has a page width for landscape and portrait screens and for phones, and a button that makes all text larger or smaller.
+- Critic scores from Rotten Tomatoes and Metacritic, ratings of series from TVmaze, the number of seasons, and the main actors with photos. Click a score to open its page; click an actor, director or writer to see everything they worked on.
+- The search can look for a title too. Its posters have the size and shape of the posters on the lists, over the picture of the first title found, each on a card with its scores on Rotten Tomatoes and Metacritic, for series also on TVmaze. A green tick means the title is in the library; a yellow arrow adds it to Radarr or Sonarr after a question.
+- On phones the text of the cinema theme is smaller and the search shows three posters in a row.
+- From the titles of a person, Open in search continues in the search, where they can be filtered and saved as a list.
+- On phones the row of posters follows the finger, also when you swipe over the text and the picture above it.
+- The version is shown under the name of the page.
+- For titles added from the page you can choose which Radarr and Sonarr indexers are searched, under Settings, Radarr and Sonarr. The page says what was found.
+- The look from before is still there as the theme Classic. Everyone chooses their own under Settings, Theme.
+
+The search data is downloaded again after the update, because it now holds the order of the credits. Until then the actors have no photos and cannot be clicked. The scores and photos follow in the background.
+
 ## v1.6.0
 
 Keep lists in sync.

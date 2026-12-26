@@ -21,6 +21,7 @@ const GENRES = ["Action", "Adventure", "Animation", "Biography", "Comedy", "Crim
 const STATES = { have: "In library", partial: "Partly in library" };
 let library = {}, requests = [], syncs = {};
 let me = null; // the signed-in user
+let people = null; // in the cinema theme: { list, titles } of the person that was clicked
 let person = null, found = { titles: [], count: 0 }; // the chosen person { id, name, roles } and the titles of the current search
 let LISTS = {}, data, current = "top", selecting = false, selected = new Map(), all = new Map();
 
@@ -30,7 +31,7 @@ const genres = f => [...new Set((f.genres || []).map(z => z === "Science Fiction
 const isMine = k => k === "my-list" || k === "series-my-list";
 const kindOf = f => f.kind || LISTS[current].kind; // critics' lists contain a few series too
 const R = () => WORDS[LISTS[current].kind];
-const titlesIn = k => k === "search" ? found.titles : isMine(k) ? [...selected].filter(([, f]) => (f.kind || "film") === LISTS[k].kind).map(([id, f]) => all.get(id) || f) : data.lists[k];
+const titlesIn = k => k === "search" ? found.titles : k === "person" ? people.titles : isMine(k) ? [...selected].filter(([, f]) => (f.kind || "film") === LISTS[k].kind).map(([id, f]) => all.get(id) || f) : data.lists[k];
 const setMine = l => { selected = new Map(l.map(f => [f.id, f])); };
 // expired session: the reloaded page shows the sign-in form
 const api = async (path, o) => { const r = await fetch(path, o); if (r.status === 401 && me) location.reload(); return r; };
@@ -50,7 +51,7 @@ function save(add, remove) {
     try { setMine((await (await api("titles.json")).json()).mine); render(); } catch {}
   });
 }
-function toast(t) { $("toast").textContent = t; $("toast").classList.add("visible"); clearTimeout(toast.t); toast.t = setTimeout(() => $("toast").classList.remove("visible"), 2600); }
+function toast(t, time = 2600) { $("toast").textContent = t; $("toast").classList.add("visible"); clearTimeout(toast.t); toast.t = setTimeout(() => $("toast").classList.remove("visible"), time); }
 
 function visibleTitles() {
   const t = $("search").value.trim().toLowerCase(), z = $("genre").value, from = +$("from").value || 0, o = +$("rating").value, l = $("library-label").hidden ? "" : $("in-library").value;
@@ -59,7 +60,7 @@ function visibleTitles() {
 // Lists by menu section, in the saved order; one that is not in it goes after its usual predecessor.
 function menuOrder() {
   const saved = data.settings.order;
-  return [k => LISTS[k].kind === "film" && !CRITICS[k] && k !== "search", k => LISTS[k].kind === "series" && k !== "search", k => CRITICS[k]].map(belongs => {
+  return [k => LISTS[k].kind === "film" && !CRITICS[k] && k !== "search" && k !== "person", k => LISTS[k].kind === "series" && k !== "search", k => CRITICS[k]].map(belongs => {
     const usual = Object.keys(LISTS).filter(belongs), l = saved.filter(k => usual.includes(k));
     usual.forEach((k, i) => { if (!l.includes(k)) l.splice(i ? l.indexOf(usual[i - 1]) + 1 : 0, 0, k); });
     return l;
@@ -89,6 +90,7 @@ function renderMenu() {
   };
   const [filmButtons, seriesButtons, critics] = menuOrder().map(l => l.map(btn));
   $("menu").replaceChildren(el("section", {}, el("h2", { textContent: "Films" }), ...filmButtons), el("section", {}, el("h2", { textContent: "Series" }), ...seriesButtons), el("section", {}, el("h2", { textContent: "Critics" }), ...critics), el("section", {}, btn("search"), ...(LISTS.requests ? [btn("requests")] : []), btn("settings")));
+  cinema.menu();
 }
 const poster = f => f.poster || `https://images.metahub.space/poster/medium/${f.id}/img`;
 const day = d => new Date(d.slice(0, 10) + "T12:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
@@ -123,23 +125,48 @@ function addButton(f) {
   const p = programFor(f), name = p === "sonarr" ? "Sonarr" : "Radarr";
   if (!library[p] || library[p].error) return [];
   const s = libraryState(f);
-  if (s) return [el("span", { className: "status " + s, textContent: STATES[s] || `In ${name}` })];
+  if (s) { const text = STATES[s] || `In ${name}`; return [el("span", { className: "status " + s, textContent: text, title: text })]; }
   if (!me.canAdd) return requestButton(f);
-  const b = el("button", { type: "button", className: "to-program", textContent: `Add to ${name}`, ariaLabel: `Add to ${name}: ${f.title}`, onclick: async () => {
+  const b = el("button", { type: "button", className: "to-program", textContent: `Add to ${name}`, title: `Add to ${name}`, ariaLabel: `Add to ${name}: ${f.title}`, onclick: async () => {
+    if (!await sure(b, `Add to ${name}?`, "Add", f)) return;
     b.disabled = true; b.textContent = "Adding";
     try {
       const d = await send("add", { id: f.id });
-      library[p].titles[f.id] = d.state; toast(`${f.title} is in ${name}`); refreshButton(f); fetchRequests();
+      library[p].titles[f.id] = d.state; toast(`${f.title} is in ${name}`); refreshButton(f); fetchRequests(); follow(f);
     } catch (e) { b.disabled = false; b.textContent = `Add to ${name}`; toast(e); }
   } });
   return [b];
 }
-const refreshButton = f => document.querySelectorAll(`[data-add="${f.id}"]`).forEach(m => m.replaceChildren(...addButton(f)));
+/* With chosen indexers the search takes from a few seconds to many minutes for a long series; its result is shown when it is finished. */
+async function follow(f) {
+  for (let n = 0; n < 450; n++) {
+    await new Promise(r => setTimeout(r, 4000));
+    try { const r = await api("found?id=" + f.id); if (!r.ok) return; const d = await r.json(); if (d.text) return toast(d.text, 9000); if (!d.searching) return; } catch {}
+  }
+}
+const refreshButton = f => { document.querySelectorAll(`[data-add="${f.id}"]`).forEach(m => m.replaceChildren(...addButton(f))); showLegend(); };
+/* On the cards of the cinema theme the button is only a small arrow, easy to hit by accident, so it asks first. */
+function sure(b, question, yes, f) {
+  if (!cinema.on || !b.closest("#grid")) return true;
+  const d = $("ask"), btn = (textContent, value, c = "") => el("button", { type: "button", className: "btn" + c, textContent, onclick: () => d.close(value) });
+  d.replaceChildren(el("div", { className: "asked" }, el("img", { alt: "", src: poster(f), onerror() { this.remove(); } }), el("div", {}, el("h2", { id: "ask-title", textContent: question }), el("p", { textContent: f.title + (f.year ? ` (${f.year})` : "") }))),
+    el("div", { className: "answers" }, btn("Cancel", ""), btn(yes, "yes", " primary")));
+  d.returnValue = ""; d.showModal(); d.querySelector("button").focus();
+  return new Promise(done => { d.onclose = () => done(d.returnValue === "yes"); });
+}
+/* What the tick, the arrow and the ring on the cards mean; only what is on the page now. */
+function showLegend() {
+  const names = q => [...new Set([...$("grid").querySelectorAll(".add-spot > " + q)].map(e => e.title))].join(" / ");
+  const l = cinema.on ? [["key-have", names(".have")], ["key-add", names(".to-program")], ["key-other", names(".status:not(.have)")]].filter(([, t]) => t) : [];
+  $("legend").hidden = !l.length; $("legend").replaceChildren(...l.map(([className, t]) => el("li", {}, el("i", { className }), t)));
+}
+$("ask").addEventListener("click", e => { if (e.target === $("ask")) $("ask").close(""); });
 /* A user who may not add titles sends a request to the administrator. */
 function requestButton(f) {
   const z = requests.find(z => z.title.id === f.id);
-  if (z?.state === "waiting") return [el("span", { className: "status", textContent: "Requested" })];
-  const name = z ? "Declined, ask again" : "Request", b = el("button", { type: "button", className: "to-program", textContent: name, ariaLabel: `${name}: ${f.title}`, onclick: async () => {
+  if (z?.state === "waiting") return [el("span", { className: "status", textContent: "Requested", title: "Requested" })];
+  const name = z ? "Declined, ask again" : "Request", b = el("button", { type: "button", className: "to-program", textContent: name, title: name, ariaLabel: `${name}: ${f.title}`, onclick: async () => {
+    if (!await sure(b, "Send a request?", "Send", f)) return;
     b.disabled = true;
     try { setRequests(await send("requests", { action: "send", id: f.id })); toast("The request has been sent"); refreshButton(f); } catch (e) { b.disabled = false; toast(e); }
   } });
@@ -154,7 +181,7 @@ function requestRow(z) {
   const f = z.title, name = programFor(f) === "sonarr" ? "Sonarr" : "Radarr";
   const btn = (textContent, action, doneText, primary) => { const b = el("button", { type: "button", className: "btn" + (primary ? " primary" : ""), textContent, ariaLabel: `${textContent}: ${f.title}`, onclick: async () => {
     const all = b.parentElement.querySelectorAll("button"); all.forEach(x => { x.disabled = true; });
-    try { const l = await send("requests", { action, id: f.id }); toast(doneText); if (action === "approve") await fetchLibrary(); setRequests(l); } catch (e) { all.forEach(x => { x.disabled = false; }); toast(e); }
+    try { const l = await send("requests", { action, id: f.id }); toast(doneText); if (action === "approve") { follow(f); await fetchLibrary(); } setRequests(l); } catch (e) { all.forEach(x => { x.disabled = false; }); toast(e); }
   } }); return b; };
   return el("div", { className: "request glass" }, el("img", { src: poster(f), alt: "", loading: "lazy" }),
     el("div", {}, el("button", { type: "button", className: "request-title", textContent: f.title + (f.year ? ` (${f.year})` : ""), onclick: () => details(f) }),
@@ -167,6 +194,7 @@ async function fetchLibrary() {
   try { const r = await api("library", { cache: "no-cache" }); if (!r.ok) throw 0; library = await r.json(); } catch { return; }
   document.querySelectorAll("[data-add]").forEach(m => { const f = all.get(m.dataset.add) || selected.get(m.dataset.add); if (f) m.replaceChildren(...addButton(f)); });
   if (LISTS[current].kind) { const was = $("library-label").hidden; $("library-label").hidden = !libraryKnown(); if (was !== $("library-label").hidden || $("in-library").value) render(); }
+  if (cinema.listing()) render();
   const g = Object.values(library).find(z => z.error); if (g) toast(g.error);
 }
 function programForm(id, s) {
@@ -176,6 +204,12 @@ function programForm(id, s) {
   const choice = (l, v) => { const e = el("select", {}, ...l.map(([value, textContent]) => el("option", { value, textContent }))); e.value = v; return e; };
   const profile = s.profiles && choice(s.profiles.map(p => [p.id, p.name]), s.profile), folder = s.folders && choice(s.folders.map(m => [m, m]), s.folder);
   const search = el("input", { type: "checkbox", checked: s.search !== false });
+  const saved = s.indexers || [], indexers = s.allIndexers && [...s.allIndexers, ...saved.filter(n => !s.allIndexers.some(i => i.name === n)).map(name => ({ name, gone: true }))].map(i => [i, el("input", { type: "checkbox", value: i.name, checked: saved.includes(i.name) })]);
+  const summary = el("summary"), showChosen = () => { const l = (indexers || []).filter(([, box]) => box.checked).map(([i]) => i.name); summary.textContent = l.length > 3 ? `${l.length} indexers` : l.join(", ") || "All indexers"; };
+  indexers?.forEach(([, box]) => { box.onchange = showChosen; }); showChosen();
+  const limit = indexers?.length ? [el("fieldset", { className: "indexers" }, el("legend", { textContent: "Search only on these indexers" }), el("details", {}, summary, el("div", {}, ...indexers.map(([i, box]) => el("label", { className: "check" }, box, `${i.name} – ${i.gone ? `no longer in ${name}` : i.usenet ? "Usenet" : "torrent"}`)))),
+    el("p", { className: "muted small", textContent: `This is for the first search, when a ${name === "Sonarr" ? "series" : "film"} is added from this page. What ${name} finds later by itself, and lists it reads by itself, can come from any indexer. If a chosen indexer has Interactive Search turned off in ${name}, it is turned on only while this page searches.` }))] : [];
+  const showLimit = () => limit.forEach(e => { e.disabled = !search.checked; }); search.onchange = showLimit; showLimit();
   const status = el("p", { className: "small " + (s.error ? "bad" : s.version ? "good" : "muted"), role: "status", textContent: s.error || (s.version ? `Connected, version ${s.version}` : "Not connected") });
   const btn = el("button", { className: "btn primary", textContent: s.url ? "Save" : "Connect" });
   const submit = async d => {
@@ -185,9 +219,9 @@ function programForm(id, s) {
       o.url && toast(`${name} is connected`); form.replaceWith(programForm(id, o)); fetchLibrary(); fetchSyncs();
     } catch (e) { btn.disabled = false; status.className = "small bad"; status.textContent = e; }
   };
-  const form = el("form", { className: "program", onsubmit: e => { e.preventDefault(); submit({ url: url.value, key: key.value, ...(profile ? { profile: +profile.value, folder: folder.value } : {}), search: search.checked }); } },
+  const form = el("form", { className: "program", onsubmit: e => { e.preventDefault(); submit({ url: url.value, key: key.value, ...(profile ? { profile: +profile.value, folder: folder.value } : {}), ...(indexers ? { indexers: indexers.filter(([, box]) => box.checked).map(([i]) => i.name) } : {}), search: search.checked }); } },
     el("h3", { textContent: name }), field("Address", url), field("API key", key), ...(profile ? [field("Quality profile", profile), field("Folder", folder)] : []),
-    el("label", { className: "check" }, search, "Start searching as soon as a title is added"), status,
+    el("label", { className: "check" }, search, "Start searching as soon as a title is added"), ...limit, status,
     el("div", { className: "buttons" }, btn, ...(s.url ? [el("button", { type: "button", className: "btn", textContent: "Disconnect", onclick: () => { if (confirm(`Disconnect ${name}? The saved API key will be deleted.`)) submit({ url: "" }); } })] : [])));
   return form;
 }
@@ -348,6 +382,33 @@ async function details(f) {
   } catch { status.textContent = "More details are not available right now."; }
 }
 $("details").addEventListener("click", e => { if (e.target === $("details")) $("details").close(); });
+/* The critic scores, and the viewer rating of series, on the cards of the cinema theme. They are asked for in groups, when the cards come near the screen. */
+const critics = new Map(), criticsAsked = new Set();
+let criticsWatch, criticsTimer;
+const criticsRow = f => { const e = el("div", { className: "critics" }); e.dataset.id = f.id; e.dataset.kind = kindOf(f); return e; };
+function fillCritics(e) {
+  const [rt, mc, viewers] = critics.get(e.dataset.id), one = (icon, name, v) => el("span", { title: name }, el("img", { src: icon + ".svg", alt: name }), String(v));
+  e.replaceChildren(...(rt != null ? [one("rotten-tomatoes", "Rotten Tomatoes", rt + "%")] : []), ...(mc != null ? [one("metacritic", "Metacritic", mc)] : []), ...(viewers ? [one("tvmaze", "TVmaze viewers", oneDecimal(viewers))] : []));
+}
+function showCritics() {
+  criticsWatch?.disconnect(); criticsAsked.clear();
+  if (!cinema.on) return;
+  criticsWatch = new IntersectionObserver((l, o) => {
+    for (const x of l) if (x.isIntersecting) { o.unobserve(x.target); criticsAsked.add(x.target); }
+    clearTimeout(criticsTimer); criticsTimer = setTimeout(() => { const rows = [...criticsAsked]; criticsAsked.clear(); askCritics(rows); }, 150);
+  }, { rootMargin: "800px" });
+  $("grid").querySelectorAll(".critics").forEach(e => critics.has(e.dataset.id) ? fillCritics(e) : criticsWatch.observe(e));
+}
+async function askCritics(rows, again = 0) {
+  rows = rows.filter(e => e.isConnected);
+  for (let i = 0; i < rows.length; i += 100) {
+    const part = rows.slice(i, i + 100), ids = kind => part.filter(e => e.dataset.kind === kind).map(e => e.dataset.id).join(",");
+    try { const r = await api(`scores?film=${ids("film")}&series=${ids("series")}`); if (r.ok) for (const [k, v] of Object.entries(await r.json())) critics.set(k, v); } catch { /* asked again below */ }
+  }
+  const [known, missing] = [true, false].map(y => rows.filter(e => critics.has(e.dataset.id) === y));
+  known.forEach(fillCritics);
+  if (missing.length && again < 6) setTimeout(() => askCritics(missing, again + 1), 3000 + 2000 * again); // the server is still asking for them
+}
 function card(f) {
   const image = el("img", { alt: "", loading: "lazy", src: poster(f), onerror() { this.remove(); } });
   const tick = el("span", { className: "tick", innerHTML: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.4 3.4L13 4.8"/></svg>' });
@@ -369,15 +430,17 @@ function card(f) {
   const item = el("div", { className: "data" }, el("span", { textContent: LISTS[current].upcoming ? date || `${f.year || ""} (no date)` : f.year || "" }));
   if (f.rating) item.append(el("b", { textContent: "★ " + oneDecimal(f.rating) }));
   return el("article", { className: "film" }, b, el("h2", { textContent: f.title }),
-    item, el("div", { className: "muted small", textContent: (f.season > 1 ? `Season ${f.season}, ` : f.season ? "New series, " : "") + genres(f).slice(0, 2).join(", ") }),
+    item, el("div", { className: "muted small", textContent: (f.season > 1 ? `Season ${f.season}, ` : f.season ? "New series, " : "") + genres(f).slice(0, 2).join(", ") }), criticsRow(f),
     el("div", { className: "links" }, el("button", { type: "button", className: "trailer", ariaLabel: `Watch trailer: ${f.title}`, onclick: () => trailer(f) }, ...trailerLabel()), addSpot(f), ...links(f)));
 }
 function renderActions(v) {
+  const box = $(cinema.listing() ? "c-actions" : "actions");
   const g = (t, f, c = "") => el("button", { type: "button", className: "btn " + c, textContent: t, onclick: f });
-  if (current === "search" && !selecting) return $("actions").replaceChildren(...(v.length ? [g("Select", () => { selecting = true; render(); })] : []));
+  if (current === "person") return box.replaceChildren();
+  if (current === "search" && !selecting) return box.replaceChildren(...(v.length ? [g("Select", () => { selecting = true; render(); })] : []));
   const exportButton = g("Export list", () => { $("export").hidden = !$("export").hidden; }, "primary");
   const mode = t => g(t, () => { selecting = !selecting; if (selecting) $("export").hidden = true; render(); }, selecting ? "primary" : "");
-  if (!selecting) return $("actions").replaceChildren(...(titlesIn(current).length ? [mode("Select"), ...syncButton(g), exportButton] : []));
+  if (!selecting) return box.replaceChildren(...(titlesIn(current).length ? [mode("Select"), ...syncButton(g), exportButton] : []));
   const buttons = [], all = v.length && v.every(f => selected.has(f.id));
   if (isMine(current)) {
     const myIds = titlesIn(current).map(f => f.id);
@@ -385,10 +448,13 @@ function renderActions(v) {
   } else if (v.length) buttons.push(g(all ? `Deselect all (${v.length})` : `Select all shown (${v.length})`, () => {
     v.forEach(f => all ? selected.delete(f.id) : selected.set(f.id, { ...f, kind: kindOf(f) })); save(all ? [] : v.map(f => f.id), all ? v.map(f => f.id) : []); render();
   }));
-  $("actions").replaceChildren(...buttons, mode("Done"));
+  box.replaceChildren(...buttons, mode("Done"));
 }
-function render() {
-  $("my-account").hidden = current !== "settings"; ["settings", "programs", "jellyfin", "users"].forEach(i => { $(i).hidden = current !== "settings" || !me.admin; });
+const emptyText = () => titlesIn(current).length ? `No ${current === "person" ? "titles" : R().all} match the filters.` : current === "search" ? found.error || (found.loading ? "Searching" : `No ${R().all} match this search.`) : isMine(current) ? "This list is empty. Open one of the other lists, click Select, then click the posters you want." : "This list is empty right now.";
+function render() { draw(); showLegend(); showCritics(); cinema.behind(current === "search" ? visibleTitles()[0] : null); }
+function draw() {
+  document.body.classList.toggle("listing", cinema.listing());
+  $("appearance").hidden = $("my-account").hidden = current !== "settings"; ["settings", "programs", "jellyfin", "users"].forEach(i => { $(i).hidden = current !== "settings" || !me.admin; });
   $("search-panel").hidden = current !== "search"; $("filters").classList.toggle("short", current === "search");
   if (current === "settings") {
     $("title").textContent = LISTS.settings.name; $("description").textContent = LISTS.settings.description;
@@ -408,11 +474,12 @@ function render() {
   if (LISTS[current].source) $("description").append(" ", el("a", { href: LISTS[current].source, target: "_blank", rel: "noopener", textContent: "Open source" }));
   $("filters").hidden = !titlesIn(current).length;
   renderMenu(); renderActions(v);
-  $("grid").replaceChildren(...(v.length ? v.map(card) : [el("p", { className: "empty glass muted", textContent:
-    titlesIn(current).length ? `No ${R().all} match the filters.` : current === "search" ? found.error || (found.loading ? "Searching" : `No ${R().all} match this search.`) : isMine(current) ? "This list is empty. Open one of the other lists, click Select, then click the posters you want." : "This list is empty right now." })]));
+  if (cinema.listing()) { $("grid").replaceChildren(); return cinema.draw(v); }
+  $("grid").replaceChildren(...(v.length ? v.map(card) : [el("p", { className: "empty glass muted", textContent: emptyText() })]));
 }
 function openView(k) {
-  current = k; $("filters").reset(); $("export").hidden = true; $("address").value = `${location.origin}/list/${isMine(k) ? me.listKey + "/" : ""}${k}.json`;
+  if (k !== "person") people = null;
+  current = k; if (cinema.on) selecting = false; cinema.forget(); $("filters").reset(); $("export").hidden = true; $("address").value = `${location.origin}/list/${isMine(k) ? me.listKey + "/" : ""}${k}.json`;
   if (k === "settings") { if (me.admin) { showPrograms(); fetchJellyfin(); } showAccounts(); return render(); }
   if (k === "requests") { fetchRequests(); scrollTo(0, 0); return render(); }
   if (k === "search") { selecting = false; scrollTo(0, 0); fillChoices(); return runSearch(); }
@@ -421,6 +488,7 @@ function openView(k) {
   $("help").textContent = R().help + (isMine(k) ? " This address is only for your list, so do not share it." : "") + (missingId ? ` Left out of the export because they have no TVDB id: ${missingId}.` : "");
   fillGenres(); scrollTo(0, 0); render(); requestAnimationFrame(() => scrollTo(0, 0));
 }
+function showPerson(list, titles) { people = { list, titles }; LISTS.person = list; keepFound(); openView("person"); }
 function fillGenres() {
   const z = [...new Set(titlesIn(current).flatMap(genres))].sort();
   $("genre").replaceChildren(el("option", { value: "", textContent: "all" }), ...z.map(x => el("option", { textContent: x })));
@@ -431,21 +499,21 @@ const ROLE_NAMES = { actor: "with", director: "directed by", writer: "written by
 const FORM_NAMES = { movie: "without TV films", tvMovie: "TV films", tvSeries: "without miniseries", tvMiniSeries: "miniseries" };
 const searchField = n => $("search-form").elements[n];
 const years = l => l.from && l.to ? (l.from === l.to ? `${l.from}` : `${l.from} to ${l.to}`) : l.from ? `from ${l.from}` : l.to ? `up to ${l.to}` : "";
-const describeSearch = l => [l.person && `${ROLE_NAMES[l.person.role] || "with or by"} ${l.person.name}`, l.form && FORM_NAMES[l.form], l.genre, years(l), l.rating && `rating ${oneDecimal(l.rating)} or more`, l.votes && `at least ${l.votes.toLocaleString("en")} votes`,
+const describeSearch = l => [l.title && `title “${l.title}”`, l.person && `${ROLE_NAMES[l.person.role] || "with or by"} ${l.person.name}`, l.form && FORM_NAMES[l.form], l.genre, years(l), l.rating && `rating ${oneDecimal(l.rating)} or more`, l.votes && `at least ${l.votes.toLocaleString("en")} votes`,
   (l.shortest || l.longest) && `${l.shortest && l.longest ? `${l.shortest} to ${l.longest}` : l.shortest ? `at least ${l.shortest}` : `up to ${l.longest}`} minutes`, l.language && `in ${l.language}`, l.country && `from ${l.country}`].filter(Boolean).join(", ");
 function currentSearch() {
   const v = n => searchField(n).value, n = k => +v(k) || null;
-  return { kind: v("kind"), genre: v("genre"), from: n("from"), to: n("to"), form: v("form"), rating: n("rating"), votes: n("votes"), shortest: n("shortest"), longest: n("longest"), language: v("language"), country: v("country"), sort: v("sort"),
+  return { title: v("title").trim(), kind: v("kind"), genre: v("genre"), from: n("from"), to: n("to"), form: v("form"), rating: n("rating"), votes: n("votes"), shortest: n("shortest"), longest: n("longest"), language: v("language"), country: v("country"), sort: v("sort"),
     person: person && { id: person.id, name: person.name, role: v("role") } };
 }
 // a short name for the list, as long as nobody has typed another one
 function suggestedName(s) {
   const y = s.from && s.to === s.from + 9 && !(s.from % 10) ? `${s.from}s` : years(s);
-  const parts = [s.person && s.person.name + (s.person.role && s.person.role !== "actor" ? ` (${s.person.role})` : ""), s.form === "tvMovie" ? "TV films" : s.form === "tvMiniSeries" ? "Miniseries" : "", s.language, s.country, s.genre, y, s.rating && `${s.rating}+`].filter(Boolean);
+  const parts = [s.title, s.person && s.person.name + (s.person.role && s.person.role !== "actor" ? ` (${s.person.role})` : ""), s.form === "tvMovie" ? "TV films" : s.form === "tvMiniSeries" ? "Miniseries" : "", s.language, s.country, s.genre, y, s.rating && `${s.rating}+`].filter(Boolean);
   while (parts.length > 1 && parts.join(" ").length > 40) parts.pop();
   return (parts.join(" ") || (s.kind === "film" ? "Films" : "Series")).slice(0, 40);
 }
-const keepFound = () => found.titles.forEach(f => all.has(f.id) || all.set(f.id, f));
+const keepFound = () => [...found.titles, ...(people?.titles || [])].forEach(f => all.has(f.id) || all.set(f.id, f));
 const options = (e, l, value = e.value) => { e.replaceChildren(...l.map(([value, textContent]) => el("option", { value, textContent }))); e.value = value; if (e.selectedIndex < 0) e.selectedIndex = 0; };
 function fillForms() { options(searchField("form"), [["", "all"], ...(searchField("kind").value === "film" ? ["movie", "tvMovie"] : ["tvSeries", "tvMiniSeries"]).map(k => [k, FORM_NAMES[k]])]); }
 function fillRoles() {
@@ -479,7 +547,7 @@ function showSearch() {
   $("person-label").hidden = !!person; $("person-chosen").hidden = !person; if (person) $("person-chosen").querySelector("strong").textContent = person.name + (person.born ? ` (born ${person.born})` : "");
   if (!nameTyped) $("search-name").value = suggestedName(s);
   if (!selecting && !found.loading && !found.error) $("description").textContent = `${found.count.toLocaleString("en")} ${found.count === 1 && s.kind === "film" ? "film" : R().all}${t ? ": " + t : ""}.${found.count > found.titles.length ? ` The first ${found.titles.length} are shown.` : ""}`;
-  $("search-help").textContent = (person ? "IMDb names only the main people of a title, about ten actors, so small and guest roles are missing. " : "") + (s.language || s.country ? "Languages and countries come from Wikidata and are not known for every title. " : "") + (me.admin ? "A saved list keeps this whole search and gets new titles by itself. Title and Library below only filter what you see." : "");
+  $("search-help").textContent = (person ? "IMDb names only the main people of a title, about ten actors, so small and guest roles are missing. " : "") + (s.language || s.country ? "Languages and countries come from Wikidata and are not known for every title. " : "") + (me.admin ? "A saved list keeps this whole search and gets new titles by itself. Library below only filters what you see." : "");
 }
 async function searchPeople() {
   const q = $("person-search").value.trim(), n = ++personNumber, say = t => $("person-results").replaceChildren(el("p", { className: "muted", textContent: t }));
@@ -492,6 +560,18 @@ async function searchPeople() {
     $("person-results").replaceChildren(...d.map(p => el("button", { type: "button", className: "person", onclick: () => choosePerson(p) },
       el("strong", { textContent: p.name + (p.born ? ` (born ${p.born})` : "") }), el("span", { className: "muted small", textContent: p.known.join(", ") }), el("span", { className: "muted small", textContent: Object.entries(p.roles).map(([k, c]) => `${k} ${c.film + c.series}`).join(", ") }))));
   } catch { if (n === personNumber) say("The search did not work, please try again."); }
+}
+/* the titles of a person from the cinema theme, now as a search that can be filtered and saved as a list */
+async function searchPerson(id, role) {
+  let p;
+  try { const r = await api("people?id=" + id); p = r.ok && (await r.json())[0]; } catch {}
+  if (!p) return toast("The search did not work, please try again");
+  const c = p.roles[role] || Object.values(p.roles)[0];
+  $("search-form").reset(); $("search-count").value = 250; nameTyped = false; personNumber++; $("person-results").replaceChildren(); $("person-search").value = "";
+  searchField("kind").value = c.film >= c.series ? "film" : "series"; fillForms();
+  person = p; fillRoles(); searchField("role").value = p.roles[role] ? role : "";
+  searchField("votes").value = "100"; searchField("sort").value = "votes";
+  openView("search");
 }
 function choosePerson(p) {
   personNumber++; person = p; $("person-results").replaceChildren(); $("person-search").value = "";
@@ -568,12 +648,14 @@ async function downloadList() {
   toast(`Titles downloaded: ${d.length}`);
 }
 function backdrop() {
+  if (cinema.on || backdrop.on) return; // the cinema theme has its own picture
+  backdrop.on = true;
   const choice = (data ? [...data.lists.popular.slice(0, 20), ...data.lists.top.slice(0, 30), ...data.lists["series-top"].slice(0, 30)] : ["tt0068646", "tt0468569", "tt1375666", "tt0133093", "tt0816692", "tt0172495", "tt0944947", "tt0903747"].map(id => ({ id }))).sort(() => Math.random() - .5); let i = 0;
   const showNext = () => {
     const s = el("img", { alt: "", src: `https://images.metahub.space/background/medium/${choice[i++ % choice.length].id}/img` });
     s.onload = () => { $("backdrop").append(s); requestAnimationFrame(() => requestAnimationFrame(() => s.classList.add("visible"))); setTimeout(() => [...$("backdrop").children].slice(0, -1).forEach(x => x.remove()), 3000); };
   };
-  showNext(); setInterval(() => document.hidden || showNext(), 25000);
+  showNext(); setInterval(() => document.hidden || cinema.on || showNext(), 25000);
 }
 $("download").onclick = downloadList;
 $("copy").onclick = async () => {
@@ -587,7 +669,7 @@ async function load() {
   const r = await api("titles.json", { cache: "no-cache" }); if (!r.ok) throw r.status;
   data = await r.json(); setMine(data.mine); all.clear(); Object.values(data.lists).flat().forEach(f => all.set(f.id, f)); keepFound();
   const p = data.settings;
-  LISTS = { search: { kind: searchField("kind").value, name: "Search", description: "Combine any of these: a person, genre, years, rating, runtime, language, country." } };
+  LISTS = { search: { kind: searchField("kind").value, name: "Search", description: "Combine any of these: a title, a person, genre, years, rating, runtime, language, country." } };
   for (const [kind, prefix, count] of [["film", "", p.top], ["series", "series-", p.series_top]]) {
     const o = TEXTS[kind];
     LISTS[prefix + "top"] = { kind, name: "Top " + count, description: o.top, ranked: true };
@@ -598,6 +680,7 @@ async function load() {
   }
   for (const [k, [name, description, source]] of Object.entries(CRITICS)) if (data.lists[k]) LISTS[k] = { kind: "film", name, description, source, ranked: true };
   if (me.admin || !me.canAdd) LISTS.requests = { name: "Requests", description: me.admin ? "Titles other users are asking for. When you approve one, it goes to Radarr or Sonarr, tagged with the name of the user." : "Titles you have asked for. The administrator approves or declines them." };
+  if (people) LISTS.person = people.list;
   LISTS.settings = { name: "Settings", description: me.admin ? "Lists, their order, the connection to Radarr, Sonarr and Jellyfin, and users." : "Your account." };
   return data;
 }
@@ -639,6 +722,11 @@ $("settings").addEventListener("submit", async e => {
     await load(); render(); fetchSyncs(); toast("Settings saved");
   } catch (e) { toast(typeof e === "string" ? e : "Not saved, please try again"); }
 });
+$("themes").onchange = async e => {
+  const theme = e.target.value;
+  try { await send("theme", { theme }); me.theme = theme; useTheme(); render(); toast("Saved"); } catch (x) { useTheme(); toast(x); }
+};
+function useTheme() { cinema.use(me.theme !== "classic"); document.querySelector(`#themes [value=${cinema.on ? "cinema" : "classic"}]`).checked = true; if (data) backdrop(); }
 $("sign-out").onclick = async () => { try { await send("logout", { x: 1 }); location.reload(); } catch (e) { toast(e); } };
 /* Sign-in, or creating the first account at the start. */
 function signIn(first) {
@@ -669,6 +757,6 @@ const start = () => load().then(d => {
 });
 fetch("session", { cache: "no-cache" }).then(r => { if (!r.ok) throw 0; return r.json(); }).then(s => {
   if (!s.user) return signIn(s.setup);
-  me = s.user; $("who").querySelector("span").textContent = me.name; document.querySelector(".frame").hidden = false;
+  me = s.user; $("who").querySelector("span").textContent = me.name; useTheme(); document.querySelector(".frame").hidden = false;
   return start();
 }).catch(() => { $("sign-in").hidden = false; $("sign-in").replaceChildren(el("p", { className: "glass sign-in", textContent: "The page did not load. Refresh it in a few minutes." })); });

@@ -1,5 +1,6 @@
-import functools, json, os, tempfile, threading, unittest, urllib.error, urllib.parse, urllib.request
+import functools, json, os, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest import mock
 import programs, users, web
 
 KEY = "testkey"
@@ -27,7 +28,13 @@ class Fake(BaseHTTPRequestHandler):
             return self.reply(next((m for m in s.items if m.get("imdbId") == q["imdbId"]), {"title": "F", "tmdbId": 7, "imdbId": q["imdbId"], "path": "/wrong"}) if q["imdbId"] != "tt2" else {"message": "x"}, 200 if q["imdbId"] != "tt2" else 404)
         if path == "series/lookup":
             return self.reply([{"title": "wrong", "tvdbId": 1}, {"title": "S", "tvdbId": 55, "imdbId": "tt5"}])
-        self.reply({"system/status": {"appName": s.name, "version": "9"}, "qualityprofile": [{"id": 1, "name": "HD"}, {"id": 4, "name": "4K"}], "rootfolder": s.folders, "tag": s.tags, "movie": s.items, "series": s.items}[path])
+        if path == "release":
+            s.queries.append(q); s.on.append([i["name"] for i in s.indexers if i["enableInteractiveSearch"]]); s.asked.append(q.get("movieId")); return self.reply(s.releases)
+        if path == "episode":
+            return self.reply(s.episodes)
+        if path == "series/9":
+            return self.reply({"id": 9})
+        self.reply({"indexer": s.indexers, "system/status": {"appName": s.name, "version": "9"}, "qualityprofile": [{"id": 1, "name": "HD"}, {"id": 4, "name": "4K"}], "rootfolder": s.folders, "tag": s.tags, "movie": s.items, "series": s.items}[path])
 
     def do_POST(self):
         d = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -35,7 +42,16 @@ class Fake(BaseHTTPRequestHandler):
             return self.reply([{"errorMessage": "No space"}], 400)
         if self.path.endswith("/tag"):
             self.server.tags.append({**d, "id": 20 + len(self.server.tags)}); return self.reply(self.server.tags[-1], 201)
-        self.server.added.append(d); self.reply({**d, "id": 9}, 201)
+        if self.path.endswith("/release"):
+            self.server.grabbed.append(d); return self.reply({"message": "gone"}, 500) if d["guid"] == "broken" else self.reply({})
+        self.server.added.append(d); d = {**d, "isAvailable": self.server.out}; self.reply({**d, "id": 9}, 201)
+
+    def do_PUT(self):
+        d = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        for i in self.server.indexers:
+            if i["id"] in d["ids"]:
+                i["enableInteractiveSearch"] = d["enableInteractiveSearch"]
+        self.reply([], 202)
 
     def log_message(self, *a):
         pass
@@ -90,7 +106,7 @@ class Test(unittest.TestCase):
         return s
 
     def fake(self, name, items=()):
-        return self.serve(Fake, name=name, items=list(items), tags=[{"id": 3, "label": "ana"}], added=[], keys=[], redirect_to="", html=False, refuse=False, folders=[{"path": "/a"}, {"path": "/b"}])
+        return self.serve(Fake, name=name, items=list(items), tags=[{"id": 3, "label": "ana"}], added=[], keys=[], asked=[], releases=[], grabbed=[], on=[], queries=[], episodes=[], out=True, indexers=[{"id": i, "name": n, "protocol": t, "enableRss": r, "enableInteractiveSearch": m} for i, n, t, r, m in ((1, "News", "usenet", True, True), (2, "Torrents", "torrent", True, False), (3, "Off", "torrent", False, False))], redirect_to="", html=False, refuse=False, folders=[{"path": "/a"}, {"path": "/b"}])
 
     def setUp(self):
         t = tempfile.TemporaryDirectory(); self.addCleanup(t.cleanup); self.folder = t.name
@@ -120,7 +136,7 @@ class Test(unittest.TestCase):
         self.assertEqual(self.ask("/programs"), (200, {"radarr": {}, "sonarr": {}}))
         self.assertEqual(self.ask("/library"), (200, {}))
         code, d = self.link(self.r, profile=4, folder="/b", search=False)
-        self.assertEqual((code, d), (200, {"url": self.r.url, "profile": 4, "folder": "/b", "search": False, "version": "9", "profiles": [{"id": 1, "name": "HD"}, {"id": 4, "name": "4K"}], "folders": ["/a", "/b"]}))
+        self.assertEqual((code, d), (200, {"url": self.r.url, "profile": 4, "folder": "/b", "search": False, "indexers": [], "allIndexers": [{"name": "News", "usenet": True}, {"name": "Torrents", "usenet": False}], "version": "9", "profiles": [{"id": 1, "name": "HD"}, {"id": 4, "name": "4K"}], "folders": ["/a", "/b"]}))
         self.assertEqual(self.link(self.s, profile=99, folder="/missing")[1]["profile"], 1)
         self.assertEqual(self.ask("/programs", {"program": "radarr", "url": self.r.url, "key": "", "profile": 1})[1]["profile"], 1)  # same url, saved key
         for path in ("/programs", "/library", "/titles.json"):
@@ -175,6 +191,63 @@ class Test(unittest.TestCase):
         self.assertIn("could not find", self.ask("/add", {"id": "tt6"})[1]["error"])
         self.assertEqual(self.ask("/add", {"id": "tt999"})[0], 400)
         self.r.refuse = True; self.assertIn("No space", self.ask("/add", {"id": "tt1"})[1]["error"])
+
+    def test_chosen_indexers(self):
+        def added(i="tt1"):
+            self.r.grabbed.clear(); self.r.added.clear(); self.ask("/add", {"id": i})
+            for _ in range(200):
+                if "searching" not in (d := self.ask("/found?id=" + i)[1]):
+                    return d.get("text"), [g["guid"] for g in self.r.grabbed]
+                pause(.02)
+        pause = time.sleep; quick = mock.patch.object(programs.time, "sleep", lambda s: pause(.01)); quick.start(); self.addCleanup(quick.stop); programs.outcomes.clear()
+        r = lambda guid, indexer, weight, **k: {"guid": guid, "indexerId": 5, "indexer": indexer, "releaseWeight": weight, "rejected": False, **k}
+        self.r.releases = [r("t", "Torrents", 0), r("bad", "News", 1, rejected=True), r("second", "News", 3), r("best", "News", 2)]
+        self.link(self.r)
+        self.assertEqual(self.ask("/add", {"id": "tt1"})[0], 200); self.assertEqual(self.ask("/found?id=tt1")[1], {})
+        self.assertTrue(self.r.added[0]["addOptions"]["searchForMovie"])  # all indexers: Radarr searches by itself
+        self.assertEqual(self.link(self.r, indexers=["News", "Unknown", 5])[1]["indexers"], ["News"])
+        self.assertEqual(self.link(self.r)[1]["indexers"], ["News"])  # not sent, so not changed
+        self.assertEqual(added(), ("F is downloading from News", ["best"])); self.assertFalse(self.r.added[0]["addOptions"]["searchForMovie"])
+        self.r.releases[3]["guid"] = "broken"; self.assertEqual(added(), ("F is downloading from News", ["broken", "second"]))
+        self.r.releases = self.r.releases[:2]; text, grabbed = added(); self.assertIn("nothing suitable on News", text); self.assertEqual(grabbed, [])
+        # an indexer without Interactive Search has it only during the search
+        self.assertEqual(self.r.on[-1], ["News"]); self.link(self.r, indexers=["Torrents"]); self.assertEqual(added(), ("F is downloading from Torrents", ["t"]))
+        self.assertEqual(self.r.on[-1], ["News", "Torrents"]); self.assertFalse(self.r.indexers[1]["enableInteractiveSearch"]); self.assertEqual(programs.borrowed, {})
+        p = programs.load(self.folder)["radarr"]
+        with programs.interactive(self.folder, "radarr", p):
+            with programs.interactive(self.folder, "radarr", p):
+                pass
+            self.assertTrue(self.r.indexers[1]["enableInteractiveSearch"])  # another search still needs it
+        self.assertFalse(self.r.indexers[1]["enableInteractiveSearch"])
+        self.r.releases = {"x": 1}; self.assertIn("did not work", added()[0])
+        asked = len(self.r.asked); self.r.out = False; self.assertIn("not released yet", added()[0]); self.assertEqual(len(self.r.asked), asked)
+        self.link(self.r, indexers=["News"], search=False); programs.outcomes.clear(); self.assertEqual(added(), (None, [])); self.assertFalse(self.r.added[0]["addOptions"]["searchForMovie"])
+        self.assertEqual(self.link(self.r, indexers=[])[1]["indexers"], [])
+        self.assertEqual(self.link(self.r, indexers="News")[0], 400)
+
+    def test_chosen_indexers_series(self):
+        pause = time.sleep; quick = mock.patch.object(programs.time, "sleep", lambda s: pause(.005)); quick.start(); self.addCleanup(quick.stop); programs.outcomes.clear()
+
+        def added():
+            self.s.grabbed.clear(); self.s.added.clear(); self.s.queries.clear(); self.ask("/add", {"id": "tt5"})
+            for _ in range(300):
+                if "searching" not in (d := self.ask("/found?id=tt5")[1]):
+                    return d.get("text"), [g["guid"] for g in self.s.grabbed]
+                pause(.02)
+        e = lambda s, n, **k: {"id": s * 100 + n, "seasonNumber": s, "episodeNumber": n, "hasFile": False, "monitored": True, "airDateUtc": "2001-01-01T00:00:00Z", **k}
+        r = lambda guid, w, season, eps, indexer="News", **k: {"guid": guid, "indexerId": 1, "indexer": indexer, "releaseWeight": w, "rejected": False, "mappedSeasonNumber": season, "mappedEpisodeNumbers": eps, **k}
+        self.s.episodes = [e(0, 1), e(1, 1), e(1, 2), e(1, 3), e(2, 1), e(2, 2, airDateUtc="2999-01-01T00:00:00Z"), e(2, 3, airDateUtc=None)]
+        self.s.releases = [r("torrent", 0, 1, [1, 2, 3], "Torrents"), r("bad", 1, 1, [1, 2, 3], rejected=True), r("e1", 2, 1, [1]), r("e1 again", 3, 1, [1]), r("pack", 4, 1, [1, 2, 3]), r("broken", 5, 1, [2]), r("e2", 6, 1, [2]), r("s2", 7, 2, [1])]
+        self.link(self.s); self.assertEqual(self.link(self.s, indexers=["News", "Torrents"])[1]["indexers"], ["News", "Torrents"])
+        self.assertEqual(added(), ("S: all 4 episodes are downloading from Torrents and News", ["torrent", "s2"]))
+        self.assertFalse(self.s.added[0]["addOptions"]["searchForMissingEpisodes"])
+        self.assertEqual(self.s.queries, [{"seriesId": "9", "seasonNumber": "1"}, {"episodeId": "201"}])
+        self.assertFalse(self.s.indexers[1]["enableInteractiveSearch"])
+        self.link(self.s, indexers=["News"])
+        self.assertEqual(added(), ("S: 3 of 4 episodes are downloading from News", ["e1", "broken", "e2", "s2"]))
+        self.s.releases = []; self.assertIn("nothing suitable on News", added()[0])
+        self.s.releases = {"x": 1}; self.assertIn("did not work", added()[0])
+        self.s.episodes = self.s.episodes[:1]; self.assertIn("no aired episodes", added()[0]); self.assertEqual(self.s.queries, [])
 
     def test_requests(self):
         self.link(self.r); self.link(self.s); admin = self.cookie; who = {}

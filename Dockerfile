@@ -2,7 +2,7 @@ FROM python:3.13-alpine
 RUN pip install --no-cache-dir pillow
 RUN apk add --no-cache tini && adduser -D -H -u 1000 catalogarr && install -d -o catalogarr -g catalogarr /data
 WORKDIR /app
-COPY refresh.py web.py search.py programs.py jellyfin.py coming.py covers.py users.py title_requests.py critics.json docker/start.sh ./
+COPY refresh.py web.py search.py extras.py programs.py jellyfin.py coming.py covers.py users.py title_requests.py critics.json docker/start.sh ./
 COPY web ./web
 COPY fonts ./fonts
 ENV PYTHONUTF8=1 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1

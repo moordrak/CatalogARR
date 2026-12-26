@@ -2,7 +2,7 @@
 import functools, html, itertools, json, os, re, sys, threading, time, unicodedata, urllib.parse
 from http.cookies import CookieError, SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-import jellyfin, programs, search, title_requests, users
+import extras, jellyfin, programs, search, title_requests, users
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 LOCK = threading.Lock()
@@ -17,7 +17,7 @@ BUILT_IN = {i + k for i in PREFIX.values() for k in ("top", "popular", "upcoming
 PERSONAL = {"my-list", "series-my-list"}
 COOKIE = "catalogarr"
 ADMIN_ONLY = {"/settings", "/programs", "/users", "/jellyfin", "/sync"}
-COMMANDS = ADMIN_ONLY | {"/setup", "/login", "/logout", "/password", "/my-list", "/add", "/requests"}
+COMMANDS = ADMIN_ONLY | {"/setup", "/login", "/logout", "/password", "/theme", "/my-list", "/add", "/requests"}
 
 
 def load(folder, name, default):
@@ -229,7 +229,7 @@ class Page(SimpleHTTPRequestHandler):
             return self.json({}, 404) if l is None else self.json(export_list(list_kind(folder, name), l))
         if path in ("/play", "/play-logo"):
             return self.play(path)
-        if path not in ("/titles.json", "/library", "/programs", "/users", "/requests", "/jellyfin", "/people", "/search", "/choices", "/sync"):
+        if path not in ("/titles.json", "/library", "/programs", "/users", "/requests", "/jellyfin", "/people", "/search", "/choices", "/sync", "/title", "/scores", "/found"):
             return super().do_GET()
         if not (k := self.allowed(path)):
             return
@@ -238,6 +238,19 @@ class Page(SimpleHTTPRequestHandler):
             return self.json({"refreshed": d["refreshed"], "errors": d["errors"], "partial": bool(d.get("partial")), "lists": all_lists(folder), "mine": my_list(folder, k), "settings": settings(folder), "play": jellyfin.playable(folder, self.titles_of(k))}) if d else self.json({}, 503)
         if path in ("/people", "/search", "/choices"):
             return self.search(path, k)
+        if path == "/found":
+            return self.json(programs.outcome(folder, urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("id", [""])[0]))
+        if path == "/title":
+            q = {a: b[0] for a, b in urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).items()}
+            if not re.fullmatch(r"tt\d{7,10}", q.get("id", "")) or q.get("kind") not in PREFIX:
+                return self.json({}, 400)
+            return self.json(extras.about(folder, q["id"], q["kind"]))
+        if path == "/scores":  # film=tt1,tt2&series=tt3
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            ids = {i: kind for kind in PREFIX for i in ",".join(q.get(kind, [])).split(",") if i}
+            if not 0 < len(ids) <= 100 or not all(re.fullmatch(r"tt\d{7,10}", i) for i in ids):
+                return self.json({}, 400)
+            return self.json(extras.scores(folder, {int(i[2:]): kind for i, kind in ids.items()}))
         if path == "/jellyfin":
             return self.json(jellyfin.status(folder, shared_lists(folder)))
         if path == "/requests":
@@ -247,7 +260,7 @@ class Page(SimpleHTTPRequestHandler):
     def search(self, path, k):
         q = {a: b[0] for a, b in urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).items()}
         if path == "/people":
-            l = search.people(self.folder, q.get("q", ""))
+            l = search.person(self.folder, int(q["id"][2:])) if re.fullmatch(r"nm\d{7,10}", q.get("id", "")) else search.people(self.folder, q.get("q", ""))
         elif path == "/choices":
             l = search.choices(self.folder)
         else:
@@ -318,6 +331,10 @@ class Page(SimpleHTTPRequestHandler):
     def command_password(self, d, k):
         users.sign_in(self.folder, k["name"], d["old"])
         users.set_password(self.folder, k["id"], d["new"], keep=self.token())
+        self.json({})
+
+    def command_theme(self, d, k):
+        users.set_theme(self.folder, k["id"], d["theme"])
         self.json({})
 
     def command_users(self, d, k):
@@ -414,8 +431,14 @@ def fill_searches(folder):
         time.sleep(5)
 
 
+def numbers(folder):
+    """Every title on the lists as {number: kind}; the rest of the ranking is not shown anywhere."""
+    return {int(i[2:]): f["kind"] for i, f in known_titles(folder).items() if re.fullmatch(r"tt\d{7,10}", i)}
+
+
 if __name__ == "__main__":
     F = sys.argv[1]
+    threading.Thread(target=extras.worker, args=(F, lambda: numbers(F), lambda: changed(F)), daemon=True).start()
     threading.Thread(target=fill_searches, args=(F,), daemon=True).start()
     threading.Thread(target=jellyfin.worker, args=(F, lambda: shared_lists(F, partial=False), lambda: changed(F)), daemon=True).start()
     ThreadingHTTPServer(("", int(sys.argv[2])), functools.partial(Page, folder=F)).serve_forever()

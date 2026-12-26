@@ -15,7 +15,7 @@ jobs:
       - name: Unit tests
         run: |
           pip install --quiet pillow
-          python3 -B -m unittest test_web test_programs test_users test_jellyfin test_coming test_covers test_search
+          python3 -B -m unittest test_web test_programs test_users test_jellyfin test_coming test_covers test_search test_extras
       - name: Check the scripts
         shell: bash {0}
         run: |
